@@ -1,0 +1,142 @@
+name: Build and Release Kernel
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      build-kernel:
+        description: 'Build Kernel ?'
+        required: true
+        type: boolean
+        default: true
+
+      release-kernel:
+        description: 'Release Kernel ?'
+        required: true
+        type: boolean
+        default: true
+
+  schedule:
+    - cron: '0 3 * * 3'
+
+jobs:
+  build-kernel:
+    name: "Step Build Kernel"
+    uses: ./.github/workflows/build-kernel.yml
+    secrets: inherit
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.build-kernel)
+
+  release-kernel:
+    name: "Step Release Kernel"
+    runs-on: ubuntu-24.04
+    needs:
+      - build-kernel
+    permissions:
+      contents: write
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.release-kernel)) }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_NAME: "Pre-built"
+      RELEASE_NOTES: |
+        Below is the codename reference table. Please select the image or archive you need based on this table.
+
+        | Device Name | Codename | Kernel | System | Android | Method | KernelSU | SUSFS | Re:Kernel | BBG | NoMount |
+        |----------|----------|----------|----------|----------|----------|----------|----------|----------|----------|----------|
+        | Google Pixel 3a | bonito | 4.9 | LineageOS 22.2 | 15 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ✅ |
+        | Google Pixel 4a | sunfish | 4.14 | AOSP Based | 13 | AnyKernel3 | BakaSU | ✅ | ✅ | ✅ | ✅ |
+        | Nothing Phone (1) | spacewar | 5.4 | LineageOS 23.2 | 16 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | OnePlus 8 | instantnoodle | 4.19 | OxygenOS 13.1 | 13 | AnyKernel3 | BakaSU | ✅ | ❌ | ✅ | ❌ |
+        | OnePlus 8 | instantnoodle | 4.19 | ColorOS 15 | 15 | AnyKernel3 | BakaSU | ✅ | ❌ | ✅ | ❌ |
+        | Samsung Galaxy Note10 | d1 | 4.14 | OneUI 7 | 15 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | Samsung Galaxy Note10+ | d2s | 4.14 | OneUI 7 | 15 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | Smartisan R1 | trident | 4.9 | Smartisan OS | 8.1 | AnyKernel3 | xxKSU | ❌ | ❌ | ❌ | ❌ |
+        | Smartisan U3 Pro | osborn | 4.4 | LineageOS 18 | 11 | AnyKernel3 | xxKSU | ❌ | ❌ | ❌ | ❌ |
+        | Xiaomi Mi 11 | venus | 5.4 | Evolution X 11.X | 16 | AnyKernel3 | BakaSU | ✅ | ✅ | ❌ | ❌ |
+        | Xiaomi Mi MIX 2S | polaris | 4.9 | Evolution X 10.X | 15 | AnyKernel3 | BakaSU | ✅ | ✅ | ✅ | ❌ |
+        | Xiaomi Mi MIX 2S | polaris | 4.19 | AOSP Based | 16 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | Xiaomi Mi Pad 4 | clover | 4.19 | LineageOS 22 | 15 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | Xiaomi Redmi 8 | olive | 4.19 | AOSP Based | 15 | AnyKernel3 | BakaSU | ✅ | ✅ | ✅ | ❌ |
+        | Xiaomi Redmi K20 Pro | raphael | 4.14 | AOSP Based | 15 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | Xiaomi Redmi K20 Pro | raphael | 4.14 | MIUI 12.5 | 11 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | Xiaomi Redmi Note 7 | lavender | 4.19 | AOSP Based | 15 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+        | Xiaomi Redmi Note 11 Pro 5G | veux | 5.4 | AOSP Based | 16 | AnyKernel3 | BakaSU | ✅ | ❌ | ❌ | ❌ |
+
+        - Specific device information: [Supported List](Supported_list.md).
+        - The KernelSU version is for reference only. It is normal for the KernelSU version embedded in SUSFS to be lower.
+
+    steps:
+      - name: Download Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: ./downloaded-artifacts
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Verify Artifacts
+        run: |
+          shopt -s nullglob
+          FILES=()
+          for file in ./downloaded-artifacts/*; do
+            if [ -f "$file" ]; then
+              FILES+=("$file")
+            fi
+          done
+
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::error::No build artifacts found in ./downloaded-artifacts. Aborting tag and release creation."
+            exit 1
+          fi
+
+          echo "Found ${#FILES[@]} artifact(s) ready for release:"
+          printf '%s\n' "${FILES[@]}"
+
+      - name: Prepare Release Metadata
+        run: |
+          NEW_TAG=$(date +%s)
+          TIME=$(date +"%Y-%m-%d %H:%M")
+          echo "NEW_TAG=${NEW_TAG}" >> "$GITHUB_ENV"
+          echo "TIME=${TIME}" >> "$GITHUB_ENV"
+
+          # Get KernelSU version
+          # Fetch commit history only (skip file blobs) for fast version counting
+          git clone --bare --filter=blob:none -b master https://github.com/RexxSU/KernelSU.git KernelSU-xxKSU.git
+          KSU_XXKSU_VERSION=$(( $(git -C KernelSU-xxKSU.git rev-list --count HEAD) + 30000 - 82 ))
+          git clone --bare --filter=blob:none -b master https://github.com/rsuntk/KernelSU.git KernelSU-rsuntk.git
+          KSU_RSUNTK_VERSION=$(( $(git -C KernelSU-rsuntk.git rev-list --count HEAD) + 29971 ))
+          git clone --bare --filter=blob:none -b builtin https://github.com/SukiSU-Nova/SukiSU-Nova.git KernelSU-SukiSU-Nova.git
+          KSU_SUKISU_NOVA_VERSION=$(( $(git -C KernelSU-SukiSU-Nova.git rev-list --count HEAD) + 40000 - 2815 ))
+          git clone --bare --filter=blob:none -b legacy https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next.git
+          KSU_NEXT_VERSION=$(( $(git -C KernelSU-Next.git rev-list --count HEAD) + 30000))
+          git clone --bare --filter=blob:none -b main https://github.com/Baka-SU/BakaSU.git KernelSU-BakaSU.git
+          KSU_RESUKISU_VERSION=$(( $(git -C KernelSU-BakaSU.git rev-list --count HEAD) + 30000 + 700 ))
+
+          cat <<EOF > release_notes.md
+          ${RELEASE_NOTES}
+          [KernelSU-xxKSU](https://github.com/RexxSU/KernelSU) Version: ${KSU_XXKSU_VERSION}
+          [KernelSU-rsuntk](https://github.com/rsuntk/KernelSU) Version: ${KSU_RSUNTK_VERSION}
+          [KernelSU-SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) Version: ${KSU_SUKISU_NOVA_VERSION}
+          [KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next) Version: ${KSU_NEXT_VERSION}
+          [KernelSU-BakaSU](https://github.com/Baka-SU/BakaSU) Version: ${KSU_RESUKISU_VERSION}
+          [KernelSU-ReSukiSU-CI](https://github.com/cctv18/ReSukiSU_CI) Version: ${KSU_RESUKISU_VERSION}
+          EOF
+
+      - name: Create Tag, GitHub Release, and Upload Assets
+        run: |
+          shopt -s nullglob
+          FILES=()
+          for file in ./downloaded-artifacts/*; do
+            if [ -f "$file" ]; then
+              FILES+=("$file")
+            fi
+          done
+
+          gh release create "$NEW_TAG" "${FILES[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "${RELEASE_NAME} ${TIME}" \
+            --notes-file release_notes.md
+
+          echo "GitHub release created with the following files:"
+          printf '%s\n' "${FILES[@]}"

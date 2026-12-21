@@ -92,15 +92,19 @@ echo "[fixup] remaining .rej/.orig files:"
 find . -type f \( -name '*.rej' -o -name '*.orig' \) -print || true
 
 # ---- BakaSU selinux_hide on 4.14 ----
-# selinux_hide_auto.c only needs the link-time externs when CONFIG_KALLSYMS_ALL is unset
-# (static_export_check). With KALLSYMS_ALL=y it resolves security_dump_masked_av/context_struct_compute_av
-# at runtime via kallsyms, which also matches the live Zenith 4.14.356 kernel config (CONFIG_KALLSYMS_ALL=y).
+# selinux_hide_auto.c resolves security_dump_masked_av / context_struct_compute_av at runtime via
+# kallsyms; that path needs CONFIG_KALLSYMS_ALL=y, which Kconfig gates behind DEBUG_KERNEL
+# (KALLSYMS_ALL depends on DEBUG_KERNEL && KALLSYMS in 4.14 init/Kconfig).  zenith-vanilla ships
+# "# CONFIG_DEBUG_KERNEL is not set", so a bare KALLSYMS_ALL=y append was silently dropped by
+# olddefconfig (run 50762741092).  Live Zenith 4.14.356 kernel config has both set - mirror it.
 DEFCONFIG="arch/${KERNEL_ARCH:-arm64}/configs/${DEFCONFIG_NAME:-vendor/ginkgo_defconfig}"
-if grep -q '^CONFIG_KALLSYMS_ALL=y' "$DEFCONFIG"; then
-  echo "[fixup] $DEFCONFIG: CONFIG_KALLSYMS_ALL=y already set"
-else
-  echo 'CONFIG_KALLSYMS_ALL=y' >> "$DEFCONFIG"
-  echo "[fixup] $DEFCONFIG: CONFIG_KALLSYMS_ALL=y appended"
-fi
+[ -f "$DEFCONFIG" ] || { echo "[fixup] FATAL: defconfig not found: $DEFCONFIG"; exit 1; }
+sed -i 's/^# CONFIG_DEBUG_KERNEL is not set$/CONFIG_DEBUG_KERNEL=y/' "$DEFCONFIG"
+grep -q '^CONFIG_DEBUG_KERNEL=y' "$DEFCONFIG" || printf '\nCONFIG_DEBUG_KERNEL=y\n' >> "$DEFCONFIG"
 grep -q '^CONFIG_KALLSYMS=y' "$DEFCONFIG" || { echo "[fixup] FATAL: CONFIG_KALLSYMS missing"; exit 1; }
+sed -i '/^# CONFIG_KALLSYMS_ALL is not set$/d' "$DEFCONFIG"
+grep -q '^CONFIG_KALLSYMS_ALL=y$' "$DEFCONFIG" || printf 'CONFIG_KALLSYMS_ALL=y\n' >> "$DEFCONFIG"
+grep -q '^CONFIG_DEBUG_KERNEL=y$' "$DEFCONFIG" || { echo "[fixup] FATAL: DEBUG_KERNEL not set"; exit 1; }
+grep -q '^CONFIG_KALLSYMS_ALL=y$' "$DEFCONFIG" || { echo "[fixup] FATAL: KALLSYMS_ALL not set"; exit 1; }
+echo "[fixup] $DEFCONFIG: DEBUG_KERNEL=y KALLSYMS=y KALLSYMS_ALL=y"
 echo "[fixup] BakaSU link stage prerequisites OK"

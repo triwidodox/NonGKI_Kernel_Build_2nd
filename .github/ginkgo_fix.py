@@ -215,6 +215,23 @@ def fix_task_mmu():
     print("[ginkgo_fix] fs/proc/task_mmu.c patched")
 
 
+def fix_vdso32():
+    """vdso32 Makefile: CC_ARM32 = clang --target=arm-linux-gnueabi, but clang defaults to the host
+    GNU ld (x86 bfd) -> "unrecognised emulation mode: armelf_linux_eabi".  Force lld (what the
+    64-bit vdso already uses via $(LD) under LLVM=1)."""
+    p = "arch/arm64/kernel/vdso32/Makefile"
+    s = rd(p)
+    if "-fuse-ld=lld" in s:
+        print("[ginkgo_fix] arch/arm64/kernel/vdso32/Makefile already uses lld")
+        return
+    old = "VDSO_LDFLAGS += $(call cc32-ldoption,-fuse-ld=bfd)"
+    new = ("# ginkgo: clang --target=arm-linux-gnueabi defaults to host bfd ld (x86) -> use lld\n"
+           "VDSO_LDFLAGS += -fuse-ld=lld")
+    s = sub1(s, old, new, "vdso32.fuse-ld")
+    wr(p, s)
+    print("[ginkgo_fix] arch/arm64/kernel/vdso32/Makefile patched")
+
+
 def sanity_check():
     bad = []
     checks = {
@@ -242,6 +259,7 @@ def main():
     fix_namespace()
     fix_super()
     fix_task_mmu()
+    fix_vdso32()
     sanity_check()
     print("[ginkgo_fix] done")
 

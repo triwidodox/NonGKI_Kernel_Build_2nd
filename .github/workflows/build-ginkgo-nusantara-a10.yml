@@ -83,6 +83,8 @@ env:
 
   BUILD_DEBUGGER: "true"
   SKIP_PATCH: "false"
+  # ginkgo: generic 4.14 SUSFS patch rejects on new-IDA/split-smaps kernel -> let .github/ginkgo_fix.py repair
+  SUSFS_ALLOW_REJ: "true"
 
   BUILD_OTHER_CONFIG: "false"
   MERGE_CONFIG_FILES: ""

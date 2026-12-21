@@ -90,3 +90,17 @@ PY
 
 echo "[fixup] remaining .rej/.orig files:"
 find . -type f \( -name '*.rej' -o -name '*.orig' \) -print || true
+
+# ---- BakaSU selinux_hide on 4.14 ----
+# selinux_hide_auto.c only needs the link-time externs when CONFIG_KALLSYMS_ALL is unset
+# (static_export_check). With KALLSYMS_ALL=y it resolves security_dump_masked_av/context_struct_compute_av
+# at runtime via kallsyms, which also matches the live Zenith 4.14.356 kernel config (CONFIG_KALLSYMS_ALL=y).
+DEFCONFIG="arch/${KERNEL_ARCH:-arm64}/configs/${DEFCONFIG_NAME:-vendor/ginkgo_defconfig}"
+if grep -q '^CONFIG_KALLSYMS_ALL=y' "$DEFCONFIG"; then
+  echo "[fixup] $DEFCONFIG: CONFIG_KALLSYMS_ALL=y already set"
+else
+  echo 'CONFIG_KALLSYMS_ALL=y' >> "$DEFCONFIG"
+  echo "[fixup] $DEFCONFIG: CONFIG_KALLSYMS_ALL=y appended"
+fi
+grep -q '^CONFIG_KALLSYMS=y' "$DEFCONFIG" || { echo "[fixup] FATAL: CONFIG_KALLSYMS missing"; exit 1; }
+echo "[fixup] BakaSU link stage prerequisites OK"

@@ -232,12 +232,58 @@ def fix_vdso32():
     print("[ginkgo_fix] arch/arm64/kernel/vdso32/Makefile patched")
 
 
+def fix_static_exports():
+    """BakaSU/tools/static_export_check.mk: when the final .config has CONFIG_KALLSYMS_ALL unset the
+    kernel must carry these symbols non-static.  ginkgo's defconfig sets CONFIG_KALLSYMS_ALL=y but
+    CONFIG_DEBUG_KERNEL is not set, so olddefconfig drops KALLSYMS_ALL -> the CI 'patch-no-kprobe'
+    de-static step (gated on the defconfig text) was skipped.  Do the same 5 edits here.
+    (This tree has struct selinux_state, so the sidtab/status/... block of the check is skipped.)"""
+    edits = [
+        ("security/selinux/selinuxfs.c",
+         "static ssize_t (*const write_op[])(struct file *, char *, size_t)",
+         "ssize_t (*const write_op[])(struct file *, char *, size_t)",
+         "write_op"),
+        ("security/selinux/selinuxfs.c",
+         "static const struct file_operations sel_handle_status_ops = {",
+         "const struct file_operations sel_handle_status_ops = {",
+         "sel_handle_status_ops"),
+        ("security/selinux/hooks.c",
+         "static int inode_doinit_with_dentry(struct inode *inode,",
+         "int inode_doinit_with_dentry(struct inode *inode,",
+         "inode_doinit_with_dentry"),
+        ("security/selinux/ss/services.c",
+         "static void security_dump_masked_av(struct policydb *policydb,",
+         "void security_dump_masked_av(struct policydb *policydb,",
+         "security_dump_masked_av"),
+        ("security/selinux/ss/services.c",
+         "static void context_struct_compute_av(struct policydb *policydb,",
+         "void context_struct_compute_av(struct policydb *policydb,",
+         "context_struct_compute_av"),
+    ]
+    cache = {}
+    for path, old, new, tag in edits:
+        if path not in cache:
+            cache[path] = rd(path)
+        s = cache[path]
+        n = s.count(old)
+        if n == 0:
+            print("[ginkgo_fix] %s: %s already non-static" % (path, tag))
+            continue
+        cache[path] = s.replace(old, new)
+        print("[ginkgo_fix] %s: %s de-static x%d" % (path, tag, n))
+    for path, s in cache.items():
+        wr(path, s)
+
+
 def sanity_check():
     bad = []
     checks = {
         "fs/namespace.c": ["ida_pre_get", "ida_get_new_above", "ida_remove", "mnt_id_lock", "mnt_group_start", "mnt_id_start"],
         "fs/super.c": ["ida_pre_get", "ida_get_new_above", "unnamed_dev_lock"],
         "fs/proc/task_mmu.c": ["skip_sus_map_walk", "rollup_mode", "is_pid"],
+        "security/selinux/selinuxfs.c": ["static ssize_t (*write_op[])", "static const struct file_operations sel_handle_status_ops"],
+        "security/selinux/hooks.c": ["static int inode_doinit_with_dentry"],
+        "security/selinux/ss/services.c": ["static void security_dump_masked_av", "static void context_struct_compute_av"],
     }
     for p, pats in checks.items():
         s = rd(p)
@@ -260,6 +306,7 @@ def main():
     fix_super()
     fix_task_mmu()
     fix_vdso32()
+    fix_static_exports()
     sanity_check()
     print("[ginkgo_fix] done")
 

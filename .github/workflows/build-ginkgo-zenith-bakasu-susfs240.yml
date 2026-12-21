@@ -114,6 +114,12 @@ jobs:
       - name: Patch Kernel of SUSFS
         uses: ./.github/workflows/patch-susfs
 
+      - name: SUSFS manual fixups (zenith-vanilla rejects, reviewed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/.github/ginkgo_zenith_fixups.sh"
+
       - name: Patch for no-kprobe
         uses: ./.github/workflows/patch-no-kprobe
 

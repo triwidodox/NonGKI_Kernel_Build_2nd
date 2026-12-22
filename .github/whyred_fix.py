@@ -773,6 +773,9 @@ KALLSYMS_EXTRA_HIDDEN = [
     "proc_hideproc_names_operations",
     "keler_hideproc_init",
     "keler_proc_node_hidden",
+    "keler_uptime_offset",
+    "keler_uptime_offset_write",
+    "keler_uptime_offset_ops",
 ]
 
 
@@ -787,6 +790,109 @@ def fix_kallsyms_hide_symbols():
     ins = anchor + "".join('\t\t"%s",\n' % n for n in KALLSYMS_EXTRA_HIDDEN)
     write(rel, data.replace(anchor, ins, 1))
     log("[+] %s patched (+%d keler symbols hidden)" % (rel, len(KALLSYMS_EXTRA_HIDDEN)))
+
+
+# --------------------------------------------------------------------------
+# 7a5. r19: uptime spoof node (J) -- /proc/uptime_offset + /proc/uptime,
+#      sysinfo().uptime, /proc/stat btime konsisten
+# --------------------------------------------------------------------------
+KELER_UPTIME_VAR = (
+    "/* KelerSpoof: offset uptime (detik) di-set userspace via /proc/uptime_offset */\n"
+    "u64 keler_uptime_offset;\n"
+    "\n"
+)
+
+KELER_UPTIME_WRITER = (
+    "static ssize_t keler_uptime_offset_write(struct file *file,\n"
+    "\t\t\t\t\t const char __user *ubuf,\n"
+    "\t\t\t\t\t size_t count, loff_t *ppos)\n"
+    "{\n"
+    "\tchar buf[24];\n"
+    "\tunsigned long long v = 0;\n"
+    "\n"
+    "\tif (count == 0 || count >= sizeof(buf))\n"
+    "\t\treturn -EINVAL;\n"
+    "\tif (copy_from_user(buf, ubuf, count))\n"
+    "\t\treturn -EFAULT;\n"
+    "\tbuf[count] = '\\0';\n"
+    "\tif (buf[0] == '-') {\n"
+    "\t\tkeler_uptime_offset = 0;\n"
+    "\t\treturn count;\n"
+    "\t}\n"
+    "\tif (kstrtoull(buf, 10, &v))\n"
+    "\t\treturn -EINVAL;\n"
+    "\tif (v > 31536000ULL)\n"
+    "\t\treturn -EINVAL;\n"
+    "\tkeler_uptime_offset = v;\n"
+    "\treturn count;\n"
+    "}\n"
+    "\n"
+    "static const struct file_operations keler_uptime_offset_ops = {\n"
+    "\t.write\t\t= keler_uptime_offset_write,\n"
+    "\t.llseek\t\t= no_llseek,\n"
+    "};\n"
+    "\n"
+)
+
+
+def fix_uptime_spoof():
+    rel = "fs/proc/uptime.c"
+    data = read(rel)
+    if "keler_uptime_offset" in data:
+        log("[=] %s already fixed (uptime spoof)" % rel)
+    else:
+        anchor = "#include <linux/kernel_stat.h>\n"
+        require_once(data, anchor, rel)
+        data = data.replace(anchor, anchor + "#include <linux/kernel.h>\n#include <linux/uaccess.h>\n", 1)
+        a2 = "static int uptime_proc_show(struct seq_file *m, void *v)\n"
+        require_once(data, a2, rel)
+        data = data.replace(a2, KELER_UPTIME_VAR + KELER_UPTIME_WRITER + a2, 1)
+        old = '\tseq_printf(m, "%lu.%02lu %lu.%02lu\\n",\n'
+        new = ("\tif (keler_uptime_offset && uptime.tv_sec > 0) {\n"
+               "\t\tu64 real = (u64)uptime.tv_sec;\n"
+               "\n"
+               "\t\tuptime.tv_sec += (long)keler_uptime_offset;\n"
+               "\t\tidle.tv_sec = div_u64((u64)idle.tv_sec * (u64)uptime.tv_sec, real);\n"
+               "\t}\n" + old)
+        require_once(data, old, rel)
+        data = data.replace(old, new, 1)
+        old2 = '\tproc_create("uptime", 0, NULL, &uptime_proc_fops);\n'
+        new2 = old2 + '\tproc_create("uptime_offset", 0200, NULL, &keler_uptime_offset_ops);\n'
+        require_once(data, old2, rel)
+        data = data.replace(old2, new2, 1)
+        write(rel, data)
+        log("[+] %s patched (/proc/uptime_offset)" % rel)
+
+    rel = "fs/proc/stat.c"
+    data = read(rel)
+    if "keler_uptime_offset" in data:
+        log("[=] %s already fixed (btime)" % rel)
+    else:
+        old = "\tjif = boottime.tv_sec;\n"
+        new = ("\tjif = (unsigned long)(boottime.tv_sec > (long)keler_uptime_offset ?\n"
+               "\t\t\t\t  boottime.tv_sec - (long)keler_uptime_offset : 0);\n")
+        require_once(data, old, rel)
+        data = data.replace(old, new, 1)
+        a = "static int show_stat(struct seq_file *p, void *v)\n"
+        require_once(data, a, rel)
+        data = data.replace(a, "extern u64 keler_uptime_offset;\n\n" + a, 1)
+        write(rel, data)
+        log("[+] %s patched (btime offset)" % rel)
+
+    rel = "kernel/sys.c"
+    data = read(rel)
+    if "keler_uptime_offset" in data:
+        log("[=] %s already fixed (sysinfo uptime)" % rel)
+    else:
+        old = "\tinfo->uptime = tp.tv_sec + (tp.tv_nsec ? 1 : 0);\n"
+        new = "\tinfo->uptime = tp.tv_sec + (tp.tv_nsec ? 1 : 0) + (long)keler_uptime_offset;\n"
+        require_once(data, old, rel)
+        data = data.replace(old, new, 1)
+        a = "static int do_sysinfo(struct sysinfo *info)\n"
+        require_once(data, a, rel)
+        data = data.replace(a, "extern u64 keler_uptime_offset;\n\n" + a, 1)
+        write(rel, data)
+        log("[+] %s patched (sysinfo uptime offset)" % rel)
 
 
 # --------------------------------------------------------------------------
@@ -921,6 +1027,9 @@ def verify():
         ("kernel/signal.c", "keler_hideproc_hidden"),
         ("fs/proc/generic.c", "keler_proc_node_hidden"),
         ("scripts/kallsyms.c", '"keler_cpuinfo_buf"'),
+        ("fs/proc/uptime.c", "keler_uptime_offset"),
+        ("fs/proc/stat.c", "keler_uptime_offset"),
+        ("kernel/sys.c", "keler_uptime_offset"),
         ("init/version.c", "(zacky@android-build)"),
         ("init/version.c", "const char linux_banner[] =\n"),
         ("Makefile", "CLANG_FLAGS\t+= $(CLANG_PREFIX)"),
@@ -976,6 +1085,7 @@ def main():
     fix_hideproc()
     fix_proc_nodes_hidden()
     fix_kallsyms_hide_symbols()
+    fix_uptime_spoof()
     fix_init_banner()
     fix_makefile_clang_prefix()
     fix_localversion()

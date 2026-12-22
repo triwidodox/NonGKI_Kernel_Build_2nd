@@ -275,6 +275,220 @@ def fix_static_exports():
         wr(path, s)
 
 
+# ---------------------------------------------------------------------------
+# KelerSpoof r22 kernel bits (ginkgo 4.14): R-01 /proc/version, uptime spoof
+# (J), hidden keler_* symbols + control nodes.
+# ---------------------------------------------------------------------------
+KELER_UPTIME_VAR = (
+    "/* KelerSpoof: offset uptime (detik) di-set userspace via /proc/uptime_offset */\n"
+    "u64 keler_uptime_offset;\n"
+    "\n"
+)
+
+KELER_UPTIME_WRITER = (
+    "static ssize_t keler_uptime_offset_write(struct file *file,\n"
+    "\t\t\t\t\t const char __user *ubuf,\n"
+    "\t\t\t\t\t size_t count, loff_t *ppos)\n"
+    "{\n"
+    "\tchar buf[24];\n"
+    "\tunsigned long long v = 0;\n"
+    "\n"
+    "\tif (count == 0 || count >= sizeof(buf))\n"
+    "\t\treturn -EINVAL;\n"
+    "\tif (copy_from_user(buf, ubuf, count))\n"
+    "\t\treturn -EFAULT;\n"
+    "\tbuf[count] = '\\0';\n"
+    "\tif (buf[0] == '-') {\n"
+    "\t\tkeler_uptime_offset = 0;\n"
+    "\t\treturn count;\n"
+    "\t}\n"
+    "\tif (kstrtoull(buf, 10, &v))\n"
+    "\t\treturn -EINVAL;\n"
+    "\tif (v > 31536000ULL)\t/* 1 tahun maksimum */\n"
+    "\t\treturn -EINVAL;\n"
+    "\tkeler_uptime_offset = v;\n"
+    "\treturn count;\n"
+    "}\n"
+    "\n"
+    "static const struct file_operations keler_uptime_offset_ops = {\n"
+    "\t.write\t\t= keler_uptime_offset_write,\n"
+    "\t.llseek\t\t= no_llseek,\n"
+    "};\n"
+    "\n"
+)
+
+
+def fix_keler_version():
+    p = "fs/proc/version.c"
+    s = rd(p)
+    if "KelerSpoof: banner" in s:
+        print("[keler] version.c already patched")
+        return
+    old = ("static int version_proc_show(struct seq_file *m, void *v)\n"
+           "{\n"
+           "\tseq_printf(m, linux_proc_banner,\n"
+           "\t\tutsname()->sysname,\n"
+           "\t\tutsname()->release,\n"
+           "\t\tutsname()->version);\n"
+           "\treturn 0;\n"
+           "}\n")
+    new = (
+        "#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n"
+        "#include <linux/jump_label.h>\n"
+        "extern struct static_key_false susfs_is_uname_spoof_buffer_set;\n"
+        "extern void susfs_spoof_uname(struct new_utsname *tmp);\n"
+        "#endif\n"
+        "\n"
+        "static int version_proc_show(struct seq_file *m, void *v)\n"
+        "{\n"
+        "\tstruct new_utsname tmp;\n"
+        "\n"
+        "\tmemcpy(&tmp, utsname(), sizeof(tmp));\n"
+        "#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n"
+        "\tif (static_branch_likely(&susfs_is_uname_spoof_buffer_set))\n"
+        "\t\tsusfs_spoof_uname(&tmp);\n"
+        "#endif\n"
+        "\t/* KelerSpoof: banner netral; release/version ikut uname spoof */\n"
+        "\tseq_printf(m, \"Linux version %s \"\n"
+        "\t\t\"(Android (7284624, based on r416183b) clang version 12.0.5 \"\n"
+        "\t\t\"(https://android.googlesource.com/toolchain/llvm-project \"\n"
+        "\t\t\"c935d99d7cf2016289302412d708641d52d2f7ee)) %s\\n\",\n"
+        "\t\ttmp.release, tmp.version);\n"
+        "\treturn 0;\n"
+        "}\n")
+    s = sub1(s, old, new, "version.show")
+    if "#include <linux/string.h>" not in s:
+        s = sub1(s, "#include <linux/kernel.h>\n",
+                 "#include <linux/kernel.h>\n#include <linux/string.h>\n", "version.inc")
+    wr(p, s)
+    print("[keler] version.c: /proc/version ikut uname spoof (R-01)")
+
+
+def fix_keler_uptime():
+    p = "fs/proc/uptime.c"
+    s = rd(p)
+    if "keler_uptime_offset" in s:
+        print("[keler] uptime.c already patched")
+        return
+    anchor = "#include <linux/kernel_stat.h>\n"
+    s = sub1(s, anchor,
+             anchor + "#include <linux/kernel.h>\n#include <linux/uaccess.h>\n", "uptime.inc")
+    a2 = "static int uptime_proc_show(struct seq_file *m, void *v)\n"
+    if s.count(a2) != 1:
+        raise SystemExit("ginkgo_fix: uptime_proc_show anchor count %d" % s.count(a2))
+    s = s.replace(a2, KELER_UPTIME_VAR + KELER_UPTIME_WRITER + a2, 1)
+    old = '\tseq_printf(m, "%lu.%02lu %lu.%02lu\\n",\n'
+    new = ("\tif (keler_uptime_offset && uptime.tv_sec > 0) {\n"
+           "\t\tu64 real = (u64)uptime.tv_sec;\n"
+           "\n"
+           "\t\tuptime.tv_sec += (long)keler_uptime_offset;\n"
+           "\t\tidle.tv_sec = div_u64((u64)idle.tv_sec * (u64)uptime.tv_sec, real);\n"
+           "\t}\n" + old)
+    s = sub1(s, old, new, "uptime.show")
+    old2 = '\tproc_create("uptime", 0, NULL, &uptime_proc_fops);\n'
+    new2 = (old2 +
+            '\tproc_create("uptime_offset", 0200, NULL, &keler_uptime_offset_ops);\n')
+    s = sub1(s, old2, new2, "uptime.init")
+    wr(p, s)
+    print("[keler] uptime.c: offset node + /proc/uptime spoof (J)")
+
+
+def fix_keler_stat_btime():
+    p = "fs/proc/stat.c"
+    s = rd(p)
+    if "keler_uptime_offset" in s:
+        print("[keler] stat.c already patched")
+        return
+    if "jif = boottime.tv_sec;" in s:
+        old = "\tjif = boottime.tv_sec;\n"
+        new = ("\tjif = (unsigned long)(boottime.tv_sec > (long)keler_uptime_offset ?\n"
+               "\t\t\t\t  boottime.tv_sec - (long)keler_uptime_offset : 0);\n")
+        s = sub1(s, old, new, "stat.btime4.4")
+    else:
+        old = "\t\t(unsigned long long)boottime.tv_sec,\n"
+        new = ("\t\t(unsigned long long)(boottime.tv_sec > (s64)keler_uptime_offset ?\n"
+               "\t\t\t\t     boottime.tv_sec - (s64)keler_uptime_offset : 0),\n")
+        s = sub1(s, old, new, "stat.btime4.14")
+    a = "static int show_stat(struct seq_file *p, void *v)\n"
+    s = sub1(s, a, "extern u64 keler_uptime_offset;\n\n" + a, "stat.extern")
+    wr(p, s)
+    print("[keler] stat.c: btime konsisten dengan uptime spoof")
+
+
+def fix_keler_sysinfo():
+    p = "kernel/sys.c"
+    s = rd(p)
+    if "keler_uptime_offset" in s:
+        print("[keler] sys.c already patched")
+        return
+    old = "\tinfo->uptime = tp.tv_sec + (tp.tv_nsec ? 1 : 0);\n"
+    new = "\tinfo->uptime = tp.tv_sec + (tp.tv_nsec ? 1 : 0) + (long)keler_uptime_offset;\n"
+    s = sub1(s, old, new, "sys.sysinfo")
+    a = "static int do_sysinfo(struct sysinfo *info)\n"
+    s = sub1(s, a, "extern u64 keler_uptime_offset;\n\n" + a, "sys.extern")
+    wr(p, s)
+    print("[keler] sys.c: sysinfo().uptime ikut offset")
+
+
+def fix_keler_proc_nodes():
+    p = "fs/proc/generic.c"
+    s = rd(p)
+    if "keler_proc_node_hidden" in s:
+        print("[keler] generic.c already patched")
+        return
+    anchor = "#include <linux/uaccess.h>\n"
+    s = sub1(s, anchor, anchor + "#include <linux/cred.h>\n", "gen.inc")
+    helper = (
+        "/* KelerSpoof: node kontrol keler disembunyikan dari readdir /proc utk app */\n"
+        "static bool keler_proc_node_hidden(const char *name)\n"
+        "{\n"
+        "\tif (!name)\n"
+        "\t\treturn false;\n"
+        "\treturn !strcmp(name, \"uptime_offset\") ||\n"
+        "\t       !strcmp(name, \"cpuinfo_spoof\") ||\n"
+        "\t       !strcmp(name, \"hideproc_names\");\n"
+        "}\n"
+        "\n"
+    )
+    a = "int proc_readdir_de(struct proc_dir_entry *de, struct file *file,\n"
+    s = sub1(s, a, helper + a, "gen.helper")
+    old = ("\t\tpde_get(de);\n"
+           "\t\tread_unlock(&proc_subdir_lock);\n"
+           "\t\tif (!dir_emit(ctx, de->name, de->namelen,\n")
+    new = ("\t\tpde_get(de);\n"
+           "\t\tread_unlock(&proc_subdir_lock);\n"
+           "\t\tif (!de->parent && current_uid().val >= 10000 &&\n"
+           "\t\t    keler_proc_node_hidden(de->name)) {\n"
+           "\t\t\tread_lock(&proc_subdir_lock);\n"
+           "\t\t\tctx->pos++;\n"
+           "\t\t\tnext = pde_subdir_next(de);\n"
+           "\t\t\tpde_put(de);\n"
+           "\t\t\tde = next;\n"
+           "\t\t\tcontinue;\n"
+           "\t\t}\n"
+           "\t\tif (!dir_emit(ctx, de->name, de->namelen,\n")
+    s = sub1(s, old, new, "gen.readdir")
+    wr(p, s)
+    print("[keler] generic.c: /proc readdir hide control nodes")
+
+
+def fix_keler_kallsyms():
+    p = "scripts/kallsyms.c"
+    s = rd(p)
+    names = ["keler_uptime_offset", "keler_uptime_offset_write",
+             "keler_uptime_offset_ops", "keler_proc_node_hidden"]
+    if "keler_uptime_offset" in s:
+        print("[keler] kallsyms.c already patched")
+        return
+    anchor = "static const char * const ksu_susfs_prefixes[] = {\n"
+    if anchor not in s:
+        print("[keler] kallsyms.c: ksu_susfs_prefixes tidak ada -> skip")
+        return
+    s = sub1(s, anchor, anchor + "".join('\t\t"%s",\n' % n for n in names), "kallsyms.ins")
+    wr(p, s)
+    print("[keler] kallsyms.c: +%d simbol keler disembunyikan" % len(names))
+
+
 def sanity_check():
     bad = []
     checks = {
@@ -307,6 +521,12 @@ def main():
     fix_task_mmu()
     fix_vdso32()
     fix_static_exports()
+    fix_keler_version()
+    fix_keler_uptime()
+    fix_keler_stat_btime()
+    fix_keler_sysinfo()
+    fix_keler_proc_nodes()
+    fix_keler_kallsyms()
     sanity_check()
     print("[ginkgo_fix] done")
 

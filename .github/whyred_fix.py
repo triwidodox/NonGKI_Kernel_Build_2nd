@@ -719,12 +719,25 @@ def fix_proc_nodes_hidden():
     helper = (
         "/* KelerSpoof r19: control nodes below are hidden from /proc readdir\n"
         " * for apps (uid >= 10000); root/ksu masih lihat & bisa tulis. */\n"
-        "static bool keler_proc_node_hidden(const char *name)\n"
+        "static bool keler_proc_node_hidden(const char *name,\n"
+        "\t\t\t\t     struct proc_dir_entry *parent)\n"
         "{\n"
+        "\tconst char *pn;\n"
+        "\n"
         "\tif (!name)\n"
         "\t\treturn false;\n"
-        "\treturn !strcmp(name, \"cpuinfo_spoof\") ||\n"
-        "\t       !strcmp(name, \"hideproc_names\");\n"
+        "\tif (!strcmp(name, \"cpuinfo_spoof\") ||\n"
+        "\t    !strcmp(name, \"hideproc_names\") ||\n"
+        "\t    !strcmp(name, \"uptime_offset\"))\n"
+        "\t\treturn true;\n"
+        "\t/* /proc/fs/ext4/<dev> & /proc/fs/jbd2/<dev>-8: sembunyikan */\n"
+        "\tif (!parent || !parent->parent)\n"
+        "\t\treturn false;\n"
+        "\tpn = parent->parent->name;\n"
+        "\tif (!pn || strcmp(pn, \"fs\"))\n"
+        "\t\treturn false;\n"
+        "\treturn !strcmp(parent->name, \"ext4\") ||\n"
+        "\t       !strcmp(parent->name, \"jbd2\");\n"
         "}\n"
         "\n"
     )
@@ -739,8 +752,8 @@ def fix_proc_nodes_hidden():
     new = (
         "\t\tpde_get(de);\n"
         "\t\tread_unlock(&proc_subdir_lock);\n"
-        "\t\tif (!de->parent && current_uid().val >= 10000 &&\n"
-        "\t\t    keler_proc_node_hidden(de->name)) {\n"
+        "\t\tif (current_uid().val >= 10000 &&\n"
+        "\t\t    keler_proc_node_hidden(de->name, de->parent)) {\n"
         "\t\t\tread_lock(&proc_subdir_lock);\n"
         "\t\t\tctx->pos++;\n"
         "\t\t\tnext = pde_subdir_next(de);\n"
@@ -778,6 +791,31 @@ KALLSYMS_EXTRA_HIDDEN = [
     "keler_uptime_offset_ops",
 ]
 
+
+
+def fix_kallsyms_prefix_hide():
+    rel = "scripts/kallsyms.c"
+    data = read(rel)
+    if "keler_kallsyms_prefix_hide" in data:
+        log("[=] %s already fixed (prefix hide)" % rel)
+        return
+    old = ("\t\tfor (p = ksu_susfs_prefixes; *p; p++)\n"
+           "\t\t\tif (!strcmp(sym_name, *p))\n"
+           "\t\t\t\treturn 0;\n"
+           "\t}\n")
+    new = ("\t\tfor (p = ksu_susfs_prefixes; *p; p++)\n"
+           "\t\t\tif (!strcmp(sym_name, *p))\n"
+           "\t\t\t\treturn 0;\n"
+           "\t\t/* keler_kallsyms_prefix_hide: sembunyikan sisa prefix ROM/root */\n"
+           "\t\tif (!strncmp(sym_name, \"susfs_\", 6) ||\n"
+           "\t\t    !strncmp(sym_name, \"ksu_\", 4) ||\n"
+           "\t\t    !strncmp(sym_name, \"keler_\", 6) ||\n"
+           "\t\t    !strncmp(sym_name, \"ksud\", 4))\n"
+           "\t\t\treturn 0;\n"
+           "\t}\n")
+    require_once(data, old, rel)
+    write(rel, data.replace(old, new, 1))
+    log("[+] %s patched (prefix hide susfs_/ksu_/keler_)" % rel)
 
 def fix_kallsyms_hide_symbols():
     rel = "scripts/kallsyms.c"
@@ -1027,6 +1065,7 @@ def verify():
         ("kernel/signal.c", "keler_hideproc_hidden"),
         ("fs/proc/generic.c", "keler_proc_node_hidden"),
         ("scripts/kallsyms.c", '"keler_cpuinfo_buf"'),
+        ("scripts/kallsyms.c", "keler_kallsyms_prefix_hide"),
         ("fs/proc/uptime.c", "keler_uptime_offset"),
         ("fs/proc/stat.c", "keler_uptime_offset"),
         ("kernel/sys.c", "keler_uptime_offset"),
@@ -1085,6 +1124,7 @@ def main():
     fix_hideproc()
     fix_proc_nodes_hidden()
     fix_kallsyms_hide_symbols()
+    fix_kallsyms_prefix_hide()
     fix_uptime_spoof()
     fix_init_banner()
     fix_makefile_clang_prefix()

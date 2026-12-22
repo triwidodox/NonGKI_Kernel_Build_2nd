@@ -1,7 +1,11 @@
 package com.keler.hook;
 
+import android.os.Build;
 import android.os.SystemClock;
 
+import java.io.BufferedReader;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,29 +18,185 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 
 public class KelerHook implements IXposedHookLoadPackage {
     private static final String[] HIDE = {"lineagelivedisplay", "lineagehardware"};
-    private static final String PROP = "persist.keler.uptime_offset";
+    private static final String PROP_OFFSET = "persist.keler.uptime_offset";
+    private static final String PROP_SERIAL = "persist.keler.serial";
+    private static final String PROP_FIRSTBOOT = "persist.keler.firstboot";
     private static final long TTL_NS = 5_000_000_000L;
 
+    private static Method sGetMethod;
     private static long sOffsetMs = -1L;
-    private static long sStampNs = 0L;
+    private static long sOffsetStamp = 0L;
+    private static String sSerial = "";
+    private static long sSerialStamp = 0L;
+    private static long sFirstboot = -1L;
+    private static long sFirstbootStamp = 0L;
+
+    private static synchronized Method getMethod() {
+        if (sGetMethod == null) {
+            try {
+                Class<?> sp = Class.forName("android.os.SystemProperties");
+                sGetMethod = sp.getMethod("get", String.class);
+            } catch (Throwable ignored) {
+            }
+        }
+        return sGetMethod;
+    }
+
+    /**
+     * Read a property through the original SystemProperties.get(), bypassing
+     * our own hook so there is no recursion.
+     */
+    private static String rawGet(String key) {
+        try {
+            Method m = getMethod();
+            if (m == null) return "";
+            Object v = XposedBridge.invokeOriginalMethod(m, null, new Object[]{key});
+            return v == null ? "" : v.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static long parseLong(String s, long def) {
+        try {
+            s = s == null ? "" : s.trim();
+            if (s.isEmpty()) return def;
+            return Long.parseLong(s);
+        } catch (Throwable ignored) {
+            return def;
+        }
+    }
 
     private static long offsetMs() {
         long now = System.nanoTime();
-        if (sOffsetMs >= 0L && now - sStampNs < TTL_NS) return sOffsetMs;
-        long v = 0L;
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Method g = sp.getMethod("get", String.class);
-            Object o = g.invoke(null, PROP);
-            if (o != null) {
-                String s = o.toString().trim();
-                if (!s.isEmpty()) v = Long.parseLong(s) * 1000L;
-            }
-        } catch (Throwable ignored) {
-        }
+        if (sOffsetMs >= 0L && now - sOffsetStamp < TTL_NS) return sOffsetMs;
+        long v = parseLong(rawGet(PROP_OFFSET), 0L) * 1000L;
         sOffsetMs = v;
-        sStampNs = now;
+        sOffsetStamp = now;
         return v;
+    }
+
+    private static String cmdlineSerial() {
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new InputStreamReader(new FileInputStream("/proc/cmdline")));
+            String line = r.readLine();
+            if (line == null) return "";
+            int i = line.indexOf("androidboot.serialno=");
+            if (i < 0) return "";
+            String v = line.substring(i + "androidboot.serialno=".length());
+            int j = v.indexOf(' ');
+            if (j >= 0) v = v.substring(0, j);
+            return v.trim();
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            try { if (r != null) r.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static String serial() {
+        long now = System.nanoTime();
+        if (!sSerial.isEmpty() && now - sSerialStamp < TTL_NS) return sSerial;
+        String v = rawGet(PROP_SERIAL).trim();
+        if (v.isEmpty()) v = cmdlineSerial();
+        if (v.isEmpty()) v = rawGet("ro.serialno").trim();
+        if (v.isEmpty()) {
+            try { v = Build.SERIAL; } catch (Throwable ignored) {}
+        }
+        if (v == null) v = "";
+        if ("unknown".equalsIgnoreCase(v)) v = "";
+        sSerial = v;
+        sSerialStamp = now;
+        return v;
+    }
+
+    private static double uptimeSeconds() {
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new InputStreamReader(new FileInputStream("/proc/uptime")));
+            String line = r.readLine();
+            if (line == null) return -1;
+            int sp = line.indexOf(' ');
+            String sec = sp > 0 ? line.substring(0, sp) : line;
+            return Double.parseDouble(sec.trim());
+        } catch (Throwable ignored) {
+            return -1;
+        } finally {
+            try { if (r != null) r.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static long firstboot() {
+        long now = System.nanoTime();
+        if (sFirstboot > 0 && now - sFirstbootStamp < TTL_NS) return sFirstboot;
+        long v = parseLong(rawGet(PROP_FIRSTBOOT), 0L);
+        if (v <= 0) {
+            double up = uptimeSeconds();
+            if (up > 0) v = System.currentTimeMillis() - (long) (up * 1000.0);
+        }
+        if (v <= 0) v = parseLong(rawGet("ro.runtime.firstboot"), 0L);
+        sFirstboot = v;
+        sFirstbootStamp = now;
+        return v;
+    }
+
+    private static String overrideProp(String key) {
+        if (key == null) return null;
+        if ("ro.serialno".equals(key) || "ro.boot.serialno".equals(key)
+                || "gsm.serial".equals(key) || "ril.serialnumber".equals(key)
+                || "persist.sys.serialno".equals(key)) {
+            String s = serial();
+            return s.isEmpty() ? null : s;
+        }
+        if ("ro.runtime.firstboot".equals(key)) {
+            long v = firstboot();
+            return v > 0 ? String.valueOf(v) : null;
+        }
+        return null;
+    }
+
+    private static void hookProperties(ClassLoader cl) {
+        try {
+            Class<?> sp = XposedHelpers.findClass("android.os.SystemProperties", cl);
+            XposedBridge.hookAllMethods(sp, "get", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.args == null || p.args.length < 1 || !(p.args[0] instanceof String)) return;
+                    String v = overrideProp((String) p.args[0]);
+                    if (v != null) p.setResult(v);
+                }
+            });
+            XposedBridge.hookAllMethods(sp, "getLong", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.args == null || p.args.length < 1 || !(p.args[0] instanceof String)) return;
+                    String v = overrideProp((String) p.args[0]);
+                    if (v != null) {
+                        try { p.setResult(Long.parseLong(v)); } catch (Throwable ignored) {}
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log("KelerHook props: " + t);
+        }
+    }
+
+    private static void hookBuild() {
+        try {
+            XposedBridge.hookAllMethods(Build.class, "getSerial", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    String s = serial();
+                    if (!s.isEmpty()) p.setResult(s);
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log("KelerHook Build.getSerial: " + t);
+        }
+        try {
+            String s = serial();
+            if (!s.isEmpty()) XposedHelpers.setStaticObjectField(Build.class, "SERIAL", s);
+        } catch (Throwable t) {
+            XposedBridge.log("KelerHook Build.SERIAL: " + t);
+        }
     }
 
     private static void hookListServices(ClassLoader cl) {
@@ -97,8 +257,13 @@ public class KelerHook implements IXposedHookLoadPackage {
     }
 
     @Override public void handleLoadPackage(LoadPackageParam lp) {
+        hookProperties(lp.classLoader);
+        hookBuild();
         hookListServices(lp.classLoader);
         hookClock();
-        XposedBridge.log("KelerHook loaded in " + lp.processName + " offset=" + offsetMs());
+        XposedBridge.log("KelerHook loaded in " + lp.processName
+                + " offset=" + offsetMs()
+                + " serial=" + serial()
+                + " firstboot=" + firstboot());
     }
 }

@@ -9,8 +9,9 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - name: Build APK
         working-directory: kelerhook
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: kelerhook-apk
           path: kelerhook/app/build/outputs/apk/**/*.apk
+

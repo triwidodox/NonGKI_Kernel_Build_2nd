@@ -314,38 +314,335 @@ def fix_sys_newline():
 
 
 # --------------------------------------------------------------------------
-# 7. fs/proc/version.c hardcoded stock Nusantara banner
+# 7. fs/proc/version.c -- stock Nusantara banner, but release/version follow
+#    the SUSFS uname spoof (set_uname) so /proc/version == uname -a
 # --------------------------------------------------------------------------
+VERSION_C = (
+    "#include <linux/fs.h>\n"
+    "#include <linux/init.h>\n"
+    "#include <linux/jump_label.h>\n"
+    "#include <linux/kernel.h>\n"
+    "#include <linux/proc_fs.h>\n"
+    "#include <linux/seq_file.h>\n"
+    "#include <linux/string.h>\n"
+    "#include <linux/utsname.h>\n"
+    "\n"
+    "#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n"
+    "extern struct static_key_false susfs_is_uname_spoof_buffer_set;\n"
+    "extern void susfs_spoof_uname(struct new_utsname *tmp);\n"
+    "#endif\n"
+    "\n"
+    "static int version_proc_show(struct seq_file *m, void *v)\n"
+    "{\n"
+    "\tstruct new_utsname tmp;\n"
+    "\n"
+    "\tmemcpy(&tmp, utsname(), sizeof(tmp));\n"
+    "#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n"
+    "\tif (static_branch_likely(&susfs_is_uname_spoof_buffer_set))\n"
+    "\t\tsusfs_spoof_uname(&tmp);\n"
+    "#endif\n"
+    "\t/* stock Nusantara banner; release/version follow susfs uname spoof */\n"
+    "\tseq_printf(m, \"Linux version %s (zacky@android-build) \"\n"
+    "\t\t\"(Proton clang version 12.0.0 (https://github.com/llvm/llvm-project \"\n"
+    "\t\t\"52586c46b0883600a332fd64731dc5287981f980)) %s\\n\",\n"
+    "\t\ttmp.release, tmp.version);\n"
+    "\treturn 0;\n"
+    "}\n"
+    "\n"
+    "static int version_proc_open(struct inode *inode, struct file *file)\n"
+    "{\n"
+    "\treturn single_open(file, version_proc_show, NULL);\n"
+    "}\n"
+    "\n"
+    "static const struct file_operations version_proc_fops = {\n"
+    "\t.open\t\t= version_proc_open,\n"
+    "\t.read\t\t= seq_read,\n"
+    "\t.llseek\t\t= seq_lseek,\n"
+    "\t.release\t= single_release,\n"
+    "};\n"
+    "\n"
+    "static int __init proc_version_init(void)\n"
+    "{\n"
+    "\tproc_create(\"version\", 0, NULL, &version_proc_fops);\n"
+    "\treturn 0;\n"
+    "}\n"
+    "fs_initcall(proc_version_init);\n"
+)
+
+
 def fix_proc_version():
     rel = "fs/proc/version.c"
     data = read(rel)
-    if "zacky@android-build" in data:
-        log("[=] %s already fixed" % rel)
+    if "susfs_spoof_uname(&tmp)" in data:
+        log("[=] %s already fixed (uname-aware)" % rel)
         return
+    write(rel, VERSION_C)
+    log("[+] %s patched (stock banner + susfs uname spoof aware)" % rel)
+
+
+# --------------------------------------------------------------------------
+# 7a. fs/proc/cpuinfo.c -- runtime /proc/cpuinfo spoof buffer
+#     write fake cpuinfo to /proc/cpuinfo_spoof (root only); "-" clears
+# --------------------------------------------------------------------------
+CPUINFO_C = (
+    "#include <linux/fs.h>\n"
+    "#include <linux/init.h>\n"
+    "#include <linux/proc_fs.h>\n"
+    "#include <linux/seq_file.h>\n"
+    "#include <linux/uaccess.h>\n"
+    "\n"
+    "extern const struct seq_operations cpuinfo_op;\n"
+    "\n"
+    "/* KelerSpoof: runtime /proc/cpuinfo spoof buffer (write to /proc/cpuinfo_spoof) */\n"
+    "#define KELER_CPUINFO_MAX 8191\n"
+    "static char keler_cpuinfo_buf[KELER_CPUINFO_MAX + 1];\n"
+    "static size_t keler_cpuinfo_len;\n"
+    "\n"
+    "static int keler_cpuinfo_show(struct seq_file *m, void *v)\n"
+    "{\n"
+    "\tif (keler_cpuinfo_len) {\n"
+    "\t\tseq_puts(m, keler_cpuinfo_buf);\n"
+    "\t\treturn 0;\n"
+    "\t}\n"
+    "\treturn cpuinfo_op.show(m, v);\n"
+    "}\n"
+    "\n"
+    "static struct seq_operations keler_cpuinfo_op;\n"
+    "\n"
+    "static int cpuinfo_open(struct inode *inode, struct file *file)\n"
+    "{\n"
+    "\treturn seq_open(file, &keler_cpuinfo_op);\n"
+    "}\n"
+    "\n"
+    "static const struct file_operations proc_cpuinfo_operations = {\n"
+    "\t.open\t\t= cpuinfo_open,\n"
+    "\t.read\t\t= seq_read,\n"
+    "\t.llseek\t\t= seq_lseek,\n"
+    "\t.release\t= seq_release,\n"
+    "};\n"
+    "\n"
+    "static ssize_t keler_cpuinfo_spoof_write(struct file *file,\n"
+    "\t\t\t\t\t const char __user *ubuf,\n"
+    "\t\t\t\t\t size_t count, loff_t *ppos)\n"
+    "{\n"
+    "\tif (count > KELER_CPUINFO_MAX)\n"
+    "\t\treturn -EINVAL;\n"
+    "\tif (count == 0) {\n"
+    "\t\tkeler_cpuinfo_len = 0;\n"
+    "\t\tkeler_cpuinfo_buf[0] = '\\0';\n"
+    "\t\treturn 0;\n"
+    "\t}\n"
+    "\tif (copy_from_user(keler_cpuinfo_buf, ubuf, count))\n"
+    "\t\treturn -EFAULT;\n"
+    "\tkeler_cpuinfo_buf[count] = '\\0';\n"
+    "\tif (count == 1 && keler_cpuinfo_buf[0] == '-') {\n"
+    "\t\tkeler_cpuinfo_len = 0;\n"
+    "\t\tkeler_cpuinfo_buf[0] = '\\0';\n"
+    "\t\treturn count;\n"
+    "\t}\n"
+    "\tkeler_cpuinfo_len = count;\n"
+    "\treturn count;\n"
+    "}\n"
+    "\n"
+    "static const struct file_operations proc_cpuinfo_spoof_operations = {\n"
+    "\t.write\t\t= keler_cpuinfo_spoof_write,\n"
+    "\t.llseek\t\t= no_llseek,\n"
+    "};\n"
+    "\n"
+    "static int __init proc_cpuinfo_init(void)\n"
+    "{\n"
+    "\tkeler_cpuinfo_op = cpuinfo_op;\n"
+    "\tkeler_cpuinfo_op.show = keler_cpuinfo_show;\n"
+    "\tproc_create(\"cpuinfo\", 0, NULL, &proc_cpuinfo_operations);\n"
+    "\tproc_create(\"cpuinfo_spoof\", 0200, NULL, &proc_cpuinfo_spoof_operations);\n"
+    "\treturn 0;\n"
+    "}\n"
+    "fs_initcall(proc_cpuinfo_init);\n"
+)
+
+
+def fix_cpuinfo_spoof():
+    rel = "fs/proc/cpuinfo.c"
+    data = read(rel)
+    if "keler_cpuinfo_buf" in data:
+        log("[=] %s already fixed (cpuinfo spoof buffer)" % rel)
+        return
+    write(rel, CPUINFO_C)
+    log("[+] %s patched (/proc/cpuinfo_spoof write buffer)" % rel)
+
+
+# --------------------------------------------------------------------------
+# 7a2. hideproc: comm-name filter for /proc/<pid> lookups/readdir + kill
+#      write comma/newline separated comm substrings to /proc/hideproc_names
+#      (empty by default -> zero behaviour change until userspace writes it)
+# --------------------------------------------------------------------------
+HIDEPROC_BLOCK = (
+    "/*\n"
+    " * KelerSpoof hideproc: comma/newline separated comm substrings that are\n"
+    " * hidden from /proc lookups & readdir, and shielded from kill() by apps.\n"
+    " */\n"
+    "static char keler_hideproc_names[256];\n"
+    "\n"
+    "static ssize_t keler_hideproc_write(struct file *file,\n"
+    "\t\t\t\t    const char __user *ubuf,\n"
+    "\t\t\t\t    size_t count, loff_t *ppos)\n"
+    "{\n"
+    "\tif (count >= sizeof(keler_hideproc_names))\n"
+    "\t\treturn -EINVAL;\n"
+    "\tif (count == 0) {\n"
+    "\t\tkeler_hideproc_names[0] = '\\0';\n"
+    "\t\treturn 0;\n"
+    "\t}\n"
+    "\tif (copy_from_user(keler_hideproc_names, ubuf, count))\n"
+    "\t\treturn -EFAULT;\n"
+    "\tkeler_hideproc_names[count] = '\\0';\n"
+    "\tif (count == 1 && keler_hideproc_names[0] == '-')\n"
+    "\t\tkeler_hideproc_names[0] = '\\0';\n"
+    "\treturn count;\n"
+    "}\n"
+    "\n"
+    "static const struct file_operations proc_hideproc_names_operations = {\n"
+    "\t.write\t\t= keler_hideproc_write,\n"
+    "\t.llseek\t\t= no_llseek,\n"
+    "};\n"
+    "\n"
+    "bool keler_hideproc_hidden(struct task_struct *task)\n"
+    "{\n"
+    "\tchar *name = keler_hideproc_names;\n"
+    "\tchar comm[TASK_COMM_LEN];\n"
+    "\tsize_t clen;\n"
+    "\n"
+    "\tif (!name[0] || !task)\n"
+    "\t\treturn false;\n"
+    "\tget_task_comm(comm, task);\n"
+    "\tcomm[TASK_COMM_LEN - 1] = '\\0';\n"
+    "\tclen = strlen(comm);\n"
+    "\twhile (*name) {\n"
+    "\t\tchar *p = name;\n"
+    "\t\tsize_t nlen, i;\n"
+    "\n"
+    "\t\twhile (*p && *p != ',' && *p != '\\n')\n"
+    "\t\t\tp++;\n"
+    "\t\tnlen = (size_t)(p - name);\n"
+    "\t\tif (nlen > 0 && nlen <= clen) {\n"
+    "\t\t\tfor (i = 0; i + nlen <= clen; i++) {\n"
+    "\t\t\t\tif (!strncmp(comm + i, name, nlen))\n"
+    "\t\t\t\t\treturn true;\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t\tname = *p ? p + 1 : p;\n"
+    "\t}\n"
+    "\treturn false;\n"
+    "}\n"
+    "\n"
+    "static int __init keler_hideproc_init(void)\n"
+    "{\n"
+    "\tproc_create(\"hideproc_names\", 0200, NULL,\n"
+    "\t\t    &proc_hideproc_names_operations);\n"
+    "\treturn 0;\n"
+    "}\n"
+    "late_initcall(keler_hideproc_init);\n"
+    "\n"
+)
+
+
+def fix_hideproc():
+    # --- fs/proc/base.c -----------------------------------------------------
+    rel = "fs/proc/base.c"
+    data = read(rel)
+    if "keler_hideproc_hidden" in data:
+        log("[=] %s already fixed (hideproc)" % rel)
+    else:
+        if "#include <linux/cred.h>" not in data:
+            inc_a = "#include <linux/jump_label.h>\n"
+            require_once(data, inc_a, rel)
+            data = data.replace(inc_a, inc_a + "#include <linux/cred.h>\n", 1)
+        anchor = "struct dentry *proc_pid_lookup(struct inode *dir, struct dentry * dentry, unsigned int flags)\n"
+        require_once(data, anchor, rel)
+        data = data.replace(anchor, HIDEPROC_BLOCK + anchor, 1)
+        old = (
+            "\tif (!task)\n"
+            "\t\tgoto out;\n"
+            "\n"
+            "\tresult = proc_pid_instantiate(dir, dentry, task, NULL);\n"
+        )
+        new = (
+            "\tif (!task)\n"
+            "\t\tgoto out;\n"
+            "\tif (current_uid().val >= 10000 && keler_hideproc_hidden(task)) {\n"
+            "\t\tput_task_struct(task);\n"
+            "\t\tgoto out;\n"
+            "\t}\n"
+            "\n"
+            "\tresult = proc_pid_instantiate(dir, dentry, task, NULL);\n"
+        )
+        require_once(data, old, rel)
+        data = data.replace(old, new, 1)
+        old2 = (
+            "\t\tif (!has_pid_permissions(ns, iter.task, 2))\n"
+            "\t\t\tcontinue;\n"
+            "\n"
+            "\t\tlen = snprintf(name, sizeof(name), \"%d\", iter.tgid);\n"
+        )
+        new2 = (
+            "\t\tif (!has_pid_permissions(ns, iter.task, 2))\n"
+            "\t\t\tcontinue;\n"
+            "\t\tif (current_uid().val >= 10000 && keler_hideproc_hidden(iter.task))\n"
+            "\t\t\tcontinue;\n"
+            "\n"
+            "\t\tlen = snprintf(name, sizeof(name), \"%d\", iter.tgid);\n"
+        )
+        require_once(data, old2, rel)
+        data = data.replace(old2, new2, 1)
+        write(rel, data)
+        log("[+] %s patched (hideproc lookup + readdir)" % rel)
+
+    # --- kernel/signal.c ----------------------------------------------------
+    rel = "kernel/signal.c"
+    data = read(rel)
+    if "keler_hideproc_hidden" in data:
+        log("[=] %s already fixed (hideproc kill guard)" % rel)
+        return
+    if "#include <linux/cred.h>" not in data:
+        a = "#include <linux/capability.h>\n"
+        require_once(data, a, rel)
+        data = data.replace(a, a + "#include <linux/cred.h>\n", 1)
     old = (
-        "static int version_proc_show(struct seq_file *m, void *v)\n"
-        "{\n"
-        "\tseq_printf(m, linux_proc_banner,\n"
-        "\t\tutsname()->sysname,\n"
-        "\t\tutsname()->release,\n"
-        "\t\tutsname()->version);\n"
-        "\treturn 0;\n"
-        "}\n"
+        "\tif (pid > 0) {\n"
+        "\t\trcu_read_lock();\n"
+        "\t\tret = kill_pid_info(sig, info, find_vpid(pid));\n"
+        "\t\trcu_read_unlock();\n"
+        "\t\treturn ret;\n"
+        "\t}\n"
     )
     new = (
-        "static int version_proc_show(struct seq_file *m, void *v)\n"
-        "{\n"
-        "\t/* spoofed to match stock Nusantara boot.img banner */\n"
-        "\tseq_printf(m, \"Linux version %s (zacky@android-build) \"\n"
-        "\t\t\"(Proton clang version 12.0.0 (https://github.com/llvm/llvm-project \"\n"
-        "\t\t\"52586c46b0883600a332fd64731dc5287981f980)) %s\\n\",\n"
-        "\t\tutsname()->release, utsname()->version);\n"
-        "\treturn 0;\n"
-        "}\n"
+        "\tif (pid > 0) {\n"
+        "\t\tstruct task_struct *kp;\n"
+        "\n"
+        "\t\trcu_read_lock();\n"
+        "\t\tkp = pid_task(find_vpid(pid), PIDTYPE_PID);\n"
+        "\t\tif (kp && current_uid().val >= 10000 && keler_hideproc_hidden(kp)) {\n"
+        "\t\t\trcu_read_unlock();\n"
+        "\t\t\treturn -ESRCH;\n"
+        "\t\t}\n"
+        "\t\trcu_read_unlock();\n"
+        "\t\trcu_read_lock();\n"
+        "\t\tret = kill_pid_info(sig, info, find_vpid(pid));\n"
+        "\t\trcu_read_unlock();\n"
+        "\t\treturn ret;\n"
+        "\t}\n"
     )
     require_once(data, old, rel)
-    write(rel, data.replace(old, new, 1))
-    log("[+] %s patched (stock Nusantara banner)" % rel)
+    data = data.replace(old, new, 1)
+    old_inc = "static int kill_something_info(int sig, struct siginfo *info, pid_t pid)\n"
+    require_once(data, old_inc, rel)
+    data = data.replace(
+        old_inc,
+        "extern bool keler_hideproc_hidden(struct task_struct *task);\n\n" + old_inc,
+        1,
+    )
+    write(rel, data)
+    log("[+] %s patched (hideproc kill guard)" % rel)
 
 
 # --------------------------------------------------------------------------
@@ -532,6 +829,10 @@ def verify():
         ("kernel/sys.c", "ksu_handle_setresuid(ruid, euid, suid)"),
         ("fs/proc/base.c", "#include <linux/susfs_def.h>"),
         ("fs/proc/version.c", "zacky@android-build"),
+        ("fs/proc/version.c", "susfs_spoof_uname(&tmp)"),
+        ("fs/proc/cpuinfo.c", "keler_cpuinfo_buf"),
+        ("fs/proc/base.c", "keler_hideproc_hidden"),
+        ("kernel/signal.c", "keler_hideproc_hidden"),
         ("init/version.c", "(zacky@android-build)"),
         ("init/version.c", "const char linux_banner[] =\n"),
         ("Makefile", "CLANG_FLAGS\t+= $(CLANG_PREFIX)"),
@@ -583,6 +884,8 @@ def main():
     fix_jump_label()
     fix_sys_newline()
     fix_proc_version()
+    fix_cpuinfo_spoof()
+    fix_hideproc()
     fix_init_banner()
     fix_makefile_clang_prefix()
     fix_localversion()

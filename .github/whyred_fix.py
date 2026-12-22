@@ -704,6 +704,92 @@ def fix_localversion():
 
 
 # --------------------------------------------------------------------------
+# 7a3. r19: /proc root readdir hides keler control nodes from apps (uid>=10000)
+#      (/proc/cpuinfo_spoof, /proc/hideproc_names tetap bisa ditulis root)
+# --------------------------------------------------------------------------
+def fix_proc_nodes_hidden():
+    rel = "fs/proc/generic.c"
+    data = read(rel)
+    if "keler_proc_node_hidden" in data:
+        log("[=] %s already fixed (r19 proc control nodes readdir)" % rel)
+        return
+    inc_anchor = "#include <asm/uaccess.h>\n"
+    require_once(data, inc_anchor, rel)
+    data = data.replace(inc_anchor, inc_anchor + "#include <linux/cred.h>\n", 1)
+    helper = (
+        "/* KelerSpoof r19: control nodes below are hidden from /proc readdir\n"
+        " * for apps (uid >= 10000); root/ksu masih lihat & bisa tulis. */\n"
+        "static bool keler_proc_node_hidden(const char *name)\n"
+        "{\n"
+        "\tif (!name)\n"
+        "\t\treturn false;\n"
+        "\treturn !strcmp(name, \"cpuinfo_spoof\") ||\n"
+        "\t       !strcmp(name, \"hideproc_names\");\n"
+        "}\n"
+        "\n"
+    )
+    anchor = "int proc_readdir_de(struct proc_dir_entry *de, struct file *file,\n"
+    require_once(data, anchor, rel)
+    data = data.replace(anchor, helper + anchor, 1)
+    old = (
+        "\t\tpde_get(de);\n"
+        "\t\tread_unlock(&proc_subdir_lock);\n"
+        "\t\tif (!dir_emit(ctx, de->name, de->namelen,\n"
+    )
+    new = (
+        "\t\tpde_get(de);\n"
+        "\t\tread_unlock(&proc_subdir_lock);\n"
+        "\t\tif (!de->parent && current_uid().val >= 10000 &&\n"
+        "\t\t    keler_proc_node_hidden(de->name)) {\n"
+        "\t\t\tread_lock(&proc_subdir_lock);\n"
+        "\t\t\tctx->pos++;\n"
+        "\t\t\tnext = pde_subdir_next(de);\n"
+        "\t\t\tpde_put(de);\n"
+        "\t\t\tde = next;\n"
+        "\t\t\tcontinue;\n"
+        "\t\t}\n"
+        "\t\tif (!dir_emit(ctx, de->name, de->namelen,\n"
+    )
+    require_once(data, old, rel)
+    write(rel, data.replace(old, new, 1))
+    log("[+] %s patched (hide control nodes from app readdir)" % rel)
+
+
+# --------------------------------------------------------------------------
+# 7a4. r19: kallsyms build-time filter -- tambahkan simbol keler_* kita ke
+#      daftar ksu_susfs_prefixes (dibuang saat link kalau
+#      CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y)
+# --------------------------------------------------------------------------
+KALLSYMS_EXTRA_HIDDEN = [
+    "keler_cpuinfo_buf",
+    "keler_cpuinfo_len",
+    "keler_cpuinfo_show",
+    "keler_cpuinfo_op",
+    "keler_cpuinfo_spoof_write",
+    "proc_cpuinfo_spoof_operations",
+    "keler_hideproc_names",
+    "keler_hideproc_write",
+    "keler_hideproc_hidden",
+    "proc_hideproc_names_operations",
+    "keler_hideproc_init",
+    "keler_proc_node_hidden",
+]
+
+
+def fix_kallsyms_hide_symbols():
+    rel = "scripts/kallsyms.c"
+    data = read(rel)
+    if '"keler_cpuinfo_buf"' in data:
+        log("[=] %s already fixed (keler symbols hidden at build time)" % rel)
+        return
+    anchor = "static const char * const ksu_susfs_prefixes[] = {\n"
+    require_once(data, anchor, rel)
+    ins = anchor + "".join('\t\t"%s",\n' % n for n in KALLSYMS_EXTRA_HIDDEN)
+    write(rel, data.replace(anchor, ins, 1))
+    log("[+] %s patched (+%d keler symbols hidden)" % (rel, len(KALLSYMS_EXTRA_HIDDEN)))
+
+
+# --------------------------------------------------------------------------
 # 8. defconfig
 # --------------------------------------------------------------------------
 WANT_ON = [
@@ -833,6 +919,8 @@ def verify():
         ("fs/proc/cpuinfo.c", "keler_cpuinfo_buf"),
         ("fs/proc/base.c", "keler_hideproc_hidden"),
         ("kernel/signal.c", "keler_hideproc_hidden"),
+        ("fs/proc/generic.c", "keler_proc_node_hidden"),
+        ("scripts/kallsyms.c", '"keler_cpuinfo_buf"'),
         ("init/version.c", "(zacky@android-build)"),
         ("init/version.c", "const char linux_banner[] =\n"),
         ("Makefile", "CLANG_FLAGS\t+= $(CLANG_PREFIX)"),
@@ -886,6 +974,8 @@ def main():
     fix_proc_version()
     fix_cpuinfo_spoof()
     fix_hideproc()
+    fix_proc_nodes_hidden()
+    fix_kallsyms_hide_symbols()
     fix_init_banner()
     fix_makefile_clang_prefix()
     fix_localversion()

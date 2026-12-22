@@ -807,10 +807,9 @@ def fix_kallsyms_prefix_hide():
            "\t\t\tif (!strcmp(sym_name, *p))\n"
            "\t\t\t\treturn 0;\n"
            "\t\t/* keler_kallsyms_prefix_hide: sembunyikan sisa prefix ROM/root */\n"
-           "\t\tif (!strncmp(sym_name, \"susfs_\", 6) ||\n"
-           "\t\t    !strncmp(sym_name, \"ksu_\", 4) ||\n"
-           "\t\t    !strncmp(sym_name, \"keler_\", 6) ||\n"
-           "\t\t    !strncmp(sym_name, \"ksud\", 4))\n"
+            "\t\tif (strstr(sym_name, \"susfs\") ||\n"
+            "\t\t    strstr(sym_name, \"ksu\") ||\n"
+            "\t\t    strstr(sym_name, \"keler\"))\n"
            "\t\t\treturn 0;\n"
            "\t}\n")
     require_once(data, old, rel)

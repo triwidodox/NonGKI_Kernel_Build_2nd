@@ -224,8 +224,45 @@ must(a2 in t, 'kernel/time/timekeeping.c: ktime_mono_to_any anchor not found')
 t = t.replace(a2, a2 +
               '\t\tif (offs == TK_OFFS_BOOT)\n'
               '\t\t\ttconv = ktime_add_ns(tconv, READ_ONCE(ksys_uptime_offset_ns));\n', 1)
+
+# /proc/stat btime must follow the spoofed uptime (wall clock - uptime)
+gb_old = ('void getboottime64(struct timespec64 *ts)\n'
+          '{\n'
+          '\tstruct timekeeper *tk = &tk_core.timekeeper;\n'
+          '\tktime_t t = ktime_sub(tk->offs_real, tk->offs_boot);\n'
+          '\n'
+          '\t*ts = ktime_to_timespec64(t);\n'
+          '}\n')
+must(gb_old in t, 'kernel/time/timekeeping.c: getboottime64 body anchor not found')
+gb_new = ('void getboottime64(struct timespec64 *ts)\n'
+          '{\n'
+          '\tstruct timekeeper *tk = &tk_core.timekeeper;\n'
+          '\tktime_t t = ktime_sub(tk->offs_real, tk->offs_boot);\n'
+          '\n'
+          '\t*ts = ktime_to_timespec64(t);\n'
+          '\t/* KelerSpoof: btime = now - spoofed uptime */\n'
+          '\tts->tv_sec -= (s64)(READ_ONCE(ksys_uptime_offset_ns) / NSEC_PER_SEC);\n'
+          '}\n')
+if gb_new not in t:
+    t = t.replace(gb_old, gb_new, 1)
 wr('kernel/time/timekeeping.c', t)
-print('[ksys] kernel/time/timekeeping.c: TK_OFFS_BOOT offset installed')
+print('[ksys] kernel/time/timekeeping.c: TK_OFFS_BOOT offset + btime installed')
+
+# ---------------------------------------------------------------- fs/proc/uptime.c
+up = rd('fs/proc/uptime.c')
+if 'ksys_uptime_offset_ns' not in up:
+    anchor = '#include <linux/kernel_stat.h>\n'
+    must(anchor in up, 'fs/proc/uptime.c: kernel_stat.h include not found')
+    up = up.replace(anchor, anchor + '#include <linux/smp.h>\n\nextern u64 ksys_uptime_offset_ns;\n', 1)
+anchor2 = '\tget_monotonic_boottime(&uptime);\n'
+must(anchor2 in up, 'fs/proc/uptime.c: get_monotonic_boottime anchor not found')
+if 'num_possible_cpus()' not in up:
+    up = up.replace(anchor2,
+                    '\tget_monotonic_boottime(&uptime);\n'
+                    '\t/* KelerSpoof: idle ikut offset (deep-sleep realism) */\n'
+                    '\tnsec += (__force u64)READ_ONCE(ksys_uptime_offset_ns) * num_possible_cpus();\n', 1)
+wr('fs/proc/uptime.c', up)
+print('[ksys] fs/proc/uptime.c: idle scaled with uptime offset')
 
 # ---------------------------------------------------------------- verify
 checks = [

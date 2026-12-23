@@ -274,7 +274,17 @@ public class KelerHook implements IXposedHookLoadPackage {
         // menjadi ~9 hari (realistis untuk device standby).
     }
 
+    private static boolean isNativeTarget(String pkg) {
+        return "blibli.mobile.commerce".equals(pkg)
+                || "com.tokopedia.tkpd".equals(pkg)
+                || "com.ss.android.ugc.trill".equals(pkg)
+                || "com.kelprobe".equals(pkg);
+    }
+
     @Override public void handleLoadPackage(LoadPackageParam lp) {
+        if (isNativeTarget(lp.packageName)) {
+            NativeHook.hookAttach();
+        }
         hookProperties(lp.classLoader);
         hookBuild();
         hookListServices(lp.classLoader);

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="KelerHook" android:hasCode="true">
+    <application android:label="KelerHook" android:hasCode="true" android:extractNativeLibs="true">
         <meta-data android:name="xposedmodule" android:value="true"/>
         <meta-data android:name="xposeddescription" android:value="KelerSpoof: filter lineage services + uptime offset"/>
         <meta-data android:name="xposedminversion" android:value="82"/>

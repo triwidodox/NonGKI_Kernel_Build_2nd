@@ -11,6 +11,7 @@
 
 static int (*orig_system_property_get)(const char *, char *) = nullptr;
 static bool registered = false;
+static bool logged_board = false;
 
 static const char *override_value(const char *name) {
     if (!name) return nullptr;
@@ -27,6 +28,10 @@ static const char *override_value(const char *name) {
 static int keler_system_property_get(const char *name, char *value) {
     const char *v = override_value(name);
     if (v != nullptr && value != nullptr) {
+        if (!logged_board && !strcmp(name, "ro.product.board")) {
+            logged_board = true;
+            LOGI("native override %s=%s", name, v);
+        }
         size_t n = strlen(v);
         if (n >= PROP_VALUE_MAX) n = PROP_VALUE_MAX - 1;
         memcpy(value, v, n);

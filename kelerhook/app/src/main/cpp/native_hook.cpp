@@ -15,6 +15,14 @@ static bool logged_board = false;
 
 static const char *override_value(const char *name) {
     if (!name) return nullptr;
+    // r40: hide module bookkeeping props + unlock/USB indicators from native readers
+    if (!strncmp(name, "persist.keler.", 14) || !strncmp(name, "ro.keler.", 9)) return "";
+    if (!strcmp(name, "sys.oem_unlock_allowed") ||
+        !strcmp(name, "sys.oem_unlock_supported") ||
+        !strcmp(name, "ro.oem_unlock_supported")) return "0";
+    if (!strcmp(name, "persist.sys.usb.config") ||
+        !strcmp(name, "sys.usb.config") ||
+        !strcmp(name, "sys.usb.state")) return "mtp";
     if (!strcmp(name, "ro.product.board")) return "msmnile";
     if (!strcmp(name, "ro.boot.product.board")) return "msmnile";
     if (!strcmp(name, "ro.board.platform")) return "msmnile";

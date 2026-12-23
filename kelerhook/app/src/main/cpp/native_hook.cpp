@@ -1,17 +1,16 @@
 #include <jni.h>
 #include <cstring>
-#include <dlfcn.h>
 #include <sys/system_properties.h>
 #include <android/log.h>
 
-#include "dobby.h"
+#include "xhook.h"
 
 #define LOG_TAG "KelerNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 static int (*orig_system_property_get)(const char *, char *) = nullptr;
-static bool installed = false;
+static bool registered = false;
 
 static const char *override_value(const char *name) {
     if (!name) return nullptr;
@@ -43,15 +42,19 @@ static int keler_system_property_get(const char *name, char *value) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_keler_hook_NativeHook_nativeInstall(JNIEnv *, jclass) {
-    if (installed) return;
-    void *sym = dlsym(RTLD_DEFAULT, "__system_property_get");
-    if (sym == nullptr) sym = dlsym(RTLD_NEXT, "__system_property_get");
-    if (sym == nullptr) {
-        LOGE("__system_property_get not found");
-        return;
+    if (registered) return;
+    int rc = xhook_register(".*\\.so$", "__system_property_get",
+                            (void *) keler_system_property_get,
+                            (void **) &orig_system_property_get);
+    int rr = xhook_refresh(0);
+    registered = (rc == 0);
+    LOGI("xhook register rc=%d refresh=%d orig=%p", rc, rr, orig_system_property_get);
+    if (!registered) {
+        LOGE("xhook register failed");
     }
-    int rc = DobbyHook(sym, (void *) keler_system_property_get,
-                       (void **) &orig_system_property_get);
-    installed = (rc == 0);
-    LOGI("DobbyHook __system_property_get rc=%d orig=%p", rc, orig_system_property_get);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_keler_hook_NativeHook_nativeRefresh(JNIEnv *, jclass) {
+    if (registered) xhook_refresh(0);
 }

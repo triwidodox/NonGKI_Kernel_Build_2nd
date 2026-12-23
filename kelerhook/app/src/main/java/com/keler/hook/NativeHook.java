@@ -25,6 +25,20 @@ public final class NativeHook {
     private static boolean sLoaded = false;
 
     private static native void nativeInstall();
+    private static native void nativeRefresh();
+
+    private static void refreshLoop() {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                for (int i = 0; i < 24; i++) {
+                    try { Thread.sleep(500); } catch (Throwable ignored) {}
+                    try { nativeRefresh(); } catch (Throwable ignored) {}
+                }
+            }
+        }, "KelerNativeRefresh");
+        t.setDaemon(true);
+        t.start();
+    }
 
     private static String moduleApkPath() {
         try {
@@ -86,6 +100,7 @@ public final class NativeHook {
                                 System.load(direct.getAbsolutePath());
                                 nativeInstall();
                                 sLoaded = true;
+                                refreshLoop();
                                 XposedBridge.log("KelerHook native loaded direct=" + direct);
                                 return;
                             }
@@ -100,6 +115,7 @@ public final class NativeHook {
                 System.load(out.getAbsolutePath());
                 nativeInstall();
                 sLoaded = true;
+                refreshLoop();
                 XposedBridge.log("KelerHook native loaded abi=" + abi + " path=" + out);
             } else {
                 XposedBridge.log("KelerHook native missing " + entry);

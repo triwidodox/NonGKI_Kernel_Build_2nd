@@ -21,6 +21,11 @@ public class KelerHook implements IXposedHookLoadPackage {
     private static final String PROP_OFFSET = "persist.keler.uptime_offset";
     private static final String PROP_SERIAL = "persist.keler.serial";
     private static final String PROP_FIRSTBOOT = "persist.keler.firstboot";
+    private static final String SOC_BOARD = "msmnile";
+    private static final String SOC_PLATFORM = "msmnile";
+    private static final String SOC_CHIPNAME = "SM8150";
+    private static final String SOC_MODEL = "SM8150";
+    private static final String SOC_MANUFACTURER = "Qualcomm";
     private static final long TTL_NS = 5_000_000_000L;
 
     private static Method sGetMethod;
@@ -153,6 +158,16 @@ public class KelerHook implements IXposedHookLoadPackage {
             long v = firstboot();
             return v > 0 ? String.valueOf(v) : null;
         }
+        if ("ro.product.board".equals(key) || "ro.boot.product.board".equals(key))
+            return SOC_BOARD;
+        if ("ro.board.platform".equals(key))
+            return SOC_PLATFORM;
+        if ("ro.chipname".equals(key))
+            return SOC_CHIPNAME;
+        if ("ro.soc.model".equals(key))
+            return SOC_MODEL;
+        if ("ro.soc.manufacturer".equals(key))
+            return SOC_MANUFACTURER;
         return null;
     }
 
@@ -196,6 +211,13 @@ public class KelerHook implements IXposedHookLoadPackage {
             if (!s.isEmpty()) XposedHelpers.setStaticObjectField(Build.class, "SERIAL", s);
         } catch (Throwable t) {
             XposedBridge.log("KelerHook Build.SERIAL: " + t);
+        }
+        try {
+            XposedHelpers.setStaticObjectField(Build.class, "BOARD", SOC_BOARD);
+            XposedHelpers.setStaticObjectField(Build.class, "SOC_MODEL", SOC_MODEL);
+            XposedHelpers.setStaticObjectField(Build.class, "SOC_MANUFACTURER", SOC_MANUFACTURER);
+        } catch (Throwable t) {
+            XposedBridge.log("KelerHook Build.SOC: " + t);
         }
     }
 
@@ -260,6 +282,7 @@ public class KelerHook implements IXposedHookLoadPackage {
         XposedBridge.log("KelerHook loaded in " + lp.processName
                 + " offset=" + offsetMs()
                 + " serial=" + serial()
-                + " firstboot=" + firstboot());
+                + " firstboot=" + firstboot()
+                + " soc=" + SOC_BOARD + "/" + SOC_PLATFORM + "/" + SOC_CHIPNAME);
     }
 }

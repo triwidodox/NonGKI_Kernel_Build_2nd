@@ -26,7 +26,6 @@ public final class NativeHook {
 
     private static native void nativeInstall();
     private static native void nativeRefresh();
-    private static native String nativeProbe();
 
     private static void refreshLoop() {
         Thread t = new Thread(new Runnable() {
@@ -95,8 +94,7 @@ public final class NativeHook {
                 nativeInstall();
                 sLoaded = true;
                 refreshLoop();
-                XposedBridge.log("KelerHook native loaded stage=" + stage
-                        + " probe=" + nativeProbe());
+                XposedBridge.log("KelerHook native loaded stage=" + stage);
                 return;
             } catch (Throwable t) {
                 XposedBridge.log("KelerHook native stage load: " + t);

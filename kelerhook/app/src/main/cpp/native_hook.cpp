@@ -23,9 +23,11 @@ static const char *override_value(const char *name) {
     if (!strcmp(name, "persist.sys.usb.config") ||
         !strcmp(name, "sys.usb.config") ||
         !strcmp(name, "sys.usb.state")) return "mtp";
-    if (!strcmp(name, "ro.product.board")) return "msmnile";
-    if (!strcmp(name, "ro.boot.product.board")) return "msmnile";
-    if (!strcmp(name, "ro.board.platform")) return "msmnile";
+    // r41: JANGAN override ro.product.board / ro.board.platform / ro.boot.product.board.
+    // hw_get_module("gralloc") memilih gralloc.<ro.product.board>.so; nilai msmnile
+    // membuat 32-bit Adreno-GLES jatuh ke gralloc.default -> "Failed to open the
+    // Gralloc device, error: -22" -> eglInitialize EGL_BAD_ALLOC -> RenderThread
+    // SIGABRT EGL_NOT_INITIALIZED. Build.BOARD tetap di-spoof di sisi Java.
     if (!strcmp(name, "ro.chipname")) return "SM8150";
     if (!strcmp(name, "ro.hardware.chipname")) return "SM8150";
     if (!strcmp(name, "ro.soc.model")) return "SM8150";

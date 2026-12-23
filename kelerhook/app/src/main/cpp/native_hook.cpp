@@ -63,3 +63,11 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_keler_hook_NativeHook_nativeRefresh(JNIEnv *, jclass) {
     if (registered) xhook_refresh(0);
 }
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_keler_hook_NativeHook_nativeProbe(JNIEnv *env, jclass) {
+    char buf[PROP_VALUE_MAX];
+    buf[0] = '\0';
+    __system_property_get("ro.product.board", buf);
+    return env->NewStringUTF(buf);
+}

@@ -244,16 +244,12 @@ public class KelerHook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log("KelerHook clock.elapsedRealtimeNanos: " + t);
         }
-        try {
-            XposedBridge.hookAllMethods(SystemClock.class, "uptimeMillis", new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    long off = offsetMs();
-                    if (off > 0L) p.setResult(((Long) p.getResult()) + off);
-                }
-            });
-        } catch (Throwable t) {
-            XposedBridge.log("KelerHook clock.uptimeMillis: " + t);
-        }
+        // r32: uptimeMillis sengaja TIDAK ditambah offset.
+        // Forter (Blibli) menghitung deviceSleepTime = elapsedRealtime - uptimeMillis.
+        // Kalau keduanya ditambah offset yang sama, sleep time tetap kecil dan
+        // tidak masuk akal untuk device yang uptime-nya 9 hari. elapsedRealtime
+        // yang di-offset, uptimeMillis tetap active-time asli -> sleep time
+        // menjadi ~9 hari (realistis untuk device standby).
     }
 
     @Override public void handleLoadPackage(LoadPackageParam lp) {

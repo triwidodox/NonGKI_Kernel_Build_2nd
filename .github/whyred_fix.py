@@ -325,6 +325,7 @@ VERSION_C = (
     "#include <linux/proc_fs.h>\n"
     "#include <linux/seq_file.h>\n"
     "#include <linux/string.h>\n"
+    "#include <linux/uaccess.h>\n"
     "#include <linux/utsname.h>\n"
     "\n"
     "#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n"
@@ -332,19 +333,52 @@ VERSION_C = (
     "extern void susfs_spoof_uname(struct new_utsname *tmp);\n"
     "#endif\n"
     "\n"
+    "/* KelerSpoof: banner runtime, ditulis root lewat /proc/keler_version_banner.\n"
+    " * Fallback selalu netral (tanpa nama builder/compiler ROM). */\n"
+    "char keler_version_banner[256];\n"
+    "\n"
+    "static ssize_t keler_version_banner_write(struct file *file,\n"
+    "\t\t\t\t\t const char __user *ubuf, size_t count, loff_t *ppos)\n"
+    "{\n"
+    "\tchar buf[256];\n"
+    "\tsize_t n;\n"
+    "\n"
+    "\tif (*ppos != 0)\n"
+    "\t\treturn -EINVAL;\n"
+    "\tn = count;\n"
+    "\tif (n >= sizeof(buf))\n"
+    "\t\tn = sizeof(buf) - 1;\n"
+    "\tif (copy_from_user(buf, ubuf, n))\n"
+    "\t\treturn -EFAULT;\n"
+    "\tbuf[n] = '\\0';\n"
+    "\twhile (n > 0 && (buf[n - 1] == '\\n' || buf[n - 1] == '\\r'))\n"
+    "\t\tbuf[--n] = '\\0';\n"
+    "\tif (n == 1 && buf[0] == '-')\n"
+    "\t\tbuf[0] = '\\0';\n"
+    "\tstrlcpy(keler_version_banner, buf, sizeof(keler_version_banner));\n"
+    "\treturn count;\n"
+    "}\n"
+    "\n"
+    "static const struct file_operations keler_version_banner_fops = {\n"
+    "\t.write\t\t= keler_version_banner_write,\n"
+    "\t.llseek\t\t= no_llseek,\n"
+    "};\n"
+    "\n"
     "static int version_proc_show(struct seq_file *m, void *v)\n"
     "{\n"
     "\tstruct new_utsname tmp;\n"
     "\n"
+    "\tif (keler_version_banner[0]) {\n"
+    "\t\tseq_printf(m, \"%s\\n\", keler_version_banner);\n"
+    "\t\treturn 0;\n"
+    "\t}\n"
     "\tmemcpy(&tmp, utsname(), sizeof(tmp));\n"
     "#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME\n"
     "\tif (static_branch_likely(&susfs_is_uname_spoof_buffer_set))\n"
     "\t\tsusfs_spoof_uname(&tmp);\n"
     "#endif\n"
-    "\t/* stock Nusantara banner; release/version follow susfs uname spoof */\n"
-    "\tseq_printf(m, \"Linux version %s (zacky@android-build) \"\n"
-    "\t\t\"(Proton clang version 12.0.0 (https://github.com/llvm/llvm-project \"\n"
-    "\t\t\"52586c46b0883600a332fd64731dc5287981f980)) %s\\n\",\n"
+    "\tseq_printf(m, \"Linux version %s (android-build@android-build) \"\n"
+    "\t\t\"(clang version 8.0.12 for Android NDK) %s\\n\",\n"
     "\t\ttmp.release, tmp.version);\n"
     "\treturn 0;\n"
     "}\n"
@@ -364,6 +398,8 @@ VERSION_C = (
     "static int __init proc_version_init(void)\n"
     "{\n"
     "\tproc_create(\"version\", 0, NULL, &version_proc_fops);\n"
+    "\tproc_create(\"keler_version_banner\", 0200, NULL,\n"
+    "\t\t    &keler_version_banner_fops);\n"
     "\treturn 0;\n"
     "}\n"
     "fs_initcall(proc_version_init);\n"
@@ -373,11 +409,11 @@ VERSION_C = (
 def fix_proc_version():
     rel = "fs/proc/version.c"
     data = read(rel)
-    if "susfs_spoof_uname(&tmp)" in data:
-        log("[=] %s already fixed (uname-aware)" % rel)
+    if "keler_version_banner" in data:
+        log("[=] %s already fixed (runtime banner + clean fallback)" % rel)
         return
     write(rel, VERSION_C)
-    log("[+] %s patched (stock banner + susfs uname spoof aware)" % rel)
+    log("[+] %s patched (runtime banner + clean fallback)" % rel)
 
 
 # --------------------------------------------------------------------------
@@ -651,8 +687,8 @@ def fix_hideproc():
 def fix_init_banner():
     rel = "init/version.c"
     data = read(rel)
-    if "(zacky@android-build)" in data:
-        log("[=] %s already fixed" % rel)
+    if "(android-build@android-build)" in data:
+        log("[=] %s already fixed (clean generic banner)" % rel)
         return
     old = (
         "#ifdef CONFIG_SPOOF_KERNEL_VERSION\n"
@@ -662,14 +698,13 @@ def fix_init_banner():
     new = (
         "#ifdef CONFIG_SPOOF_KERNEL_VERSION\n"
         "const char linux_banner[] =\n"
-        "\t\"Linux version \" UTS_RELEASE \" (zacky@android-build) \"\n"
-        "\t\"(Proton clang version 12.0.0 (https://github.com/llvm/llvm-project \"\n"
-        "\t\"52586c46b0883600a332fd64731dc5287981f980)) \" FIXED_UTS_VERSION \"\\n\";\n"
+        "\t\"Linux version \" UTS_RELEASE \" (android-build@android-build) \"\n"
+        "\t\"(clang version 8.0.12 for Android NDK) \" FIXED_UTS_VERSION \"\\n\";\n"
         "#else\n"
     )
     require_once(data, old, rel)
     write(rel, data.replace(old, new, 1))
-    log("[+] %s patched (stock Nusantara linux_banner)" % rel)
+    log("[+] %s patched (clean generic linux_banner)" % rel)
 
 
 # --------------------------------------------------------------------------
@@ -728,6 +763,7 @@ def fix_proc_nodes_hidden():
         "\t\treturn false;\n"
         "\tif (!strcmp(name, \"cpuinfo_spoof\") ||\n"
         "\t    !strcmp(name, \"hideproc_names\") ||\n"
+        "\t    !strcmp(name, \"keler_version_banner\") ||\n"
         "\t    !strcmp(name, \"uptime_offset\"))\n"
         "\t\treturn true;\n"
         "\t/* /proc/fs/ext4/<dev> & /proc/fs/jbd2/<dev>-8: sembunyikan */\n"
@@ -789,6 +825,9 @@ KALLSYMS_EXTRA_HIDDEN = [
     "keler_uptime_offset",
     "keler_uptime_offset_write",
     "keler_uptime_offset_ops",
+    "keler_version_banner",
+    "keler_version_banner_write",
+    "keler_version_banner_fops",
 ]
 
 
@@ -1057,7 +1096,8 @@ def verify():
         ("kernel/reboot.c", "ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);"),
         ("kernel/sys.c", "ksu_handle_setresuid(ruid, euid, suid)"),
         ("fs/proc/base.c", "#include <linux/susfs_def.h>"),
-        ("fs/proc/version.c", "zacky@android-build"),
+        ("fs/proc/version.c", "android-build@android-build"),
+        ("fs/proc/version.c", "keler_version_banner"),
         ("fs/proc/version.c", "susfs_spoof_uname(&tmp)"),
         ("fs/proc/cpuinfo.c", "keler_cpuinfo_buf"),
         ("fs/proc/base.c", "keler_hideproc_hidden"),
@@ -1068,7 +1108,7 @@ def verify():
         ("fs/proc/uptime.c", "keler_uptime_offset"),
         ("fs/proc/stat.c", "keler_uptime_offset"),
         ("kernel/sys.c", "keler_uptime_offset"),
-        ("init/version.c", "(zacky@android-build)"),
+        ("init/version.c", "(android-build@android-build)"),
         ("init/version.c", "const char linux_banner[] =\n"),
         ("Makefile", "CLANG_FLAGS\t+= $(CLANG_PREFIX)"),
         ("fs/namei.c", "\nint filename_lookup(int dfd, struct filename *name, unsigned flags,"),

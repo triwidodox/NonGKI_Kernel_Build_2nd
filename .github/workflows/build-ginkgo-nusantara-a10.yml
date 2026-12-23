@@ -149,6 +149,28 @@ jobs:
       - name: Build Process
         uses: ./.github/workflows/build-process
 
+      - name: Verify ginkgo kernel config + kernel spoof features
+        shell: bash
+        run: |
+          set -euo pipefail
+          CFG="device_kernel/out/.config"
+          echo "== critical out/.config =="
+          grep -E '^(CONFIG_KSU|CONFIG_KSU_MULTI_MANAGER_SUPPORT|CONFIG_KSU_SUSFS|CONFIG_KALLSYMS|CONFIG_DEBUG_KERNEL|CONFIG_HZ=|CONFIG_HZ_300|CONFIG_OVERLAY_FS|CONFIG_BPF_JIT|CONFIG_SOFTLOCKUP_DETECTOR|CONFIG_DETECT_HUNG_TASK|CONFIG_WQ_WATCHDOG)=' "$CFG" | sort
+          for k in CONFIG_KSU CONFIG_KSU_MULTI_MANAGER_SUPPORT CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP CONFIG_KALLSYMS_ALL CONFIG_DEBUG_KERNEL CONFIG_OVERLAY_FS CONFIG_BPF_JIT CONFIG_SOFTLOCKUP_DETECTOR CONFIG_DETECT_HUNG_TASK CONFIG_WQ_WATCHDOG CONFIG_HZ_300; do
+            grep -q "^${k}=y$" "$CFG" || { echo "::error::missing ${k}=y in out/.config"; exit 1; }
+          done
+          grep -q '^CONFIG_HZ=300$' "$CFG" || { echo "::error::CONFIG_HZ is not 300"; exit 1; }
+          IMG="device_kernel/out/arch/arm64/boot/Image"
+          test -f "$IMG" || { echo "::error::Image not found"; exit 1; }
+          device_kernel/scripts/extract-ikconfig "$IMG" > /tmp/ginkgo_ikconfig.txt
+          echo "== embedded IKCONFIG =="
+          grep -E '^(CONFIG_KSU|CONFIG_KSU_MULTI_MANAGER_SUPPORT|CONFIG_KSU_SUSFS|CONFIG_KALLSYMS|CONFIG_DEBUG_KERNEL|CONFIG_HZ=|CONFIG_HZ_300|CONFIG_OVERLAY_FS|CONFIG_BPF_JIT|CONFIG_SOFTLOCKUP_DETECTOR|CONFIG_DETECT_HUNG_TASK|CONFIG_WQ_WATCHDOG)=' /tmp/ginkgo_ikconfig.txt | sort
+          for k in CONFIG_KSU CONFIG_KSU_MULTI_MANAGER_SUPPORT CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP CONFIG_KALLSYMS_ALL CONFIG_DEBUG_KERNEL CONFIG_HZ_300 CONFIG_OVERLAY_FS CONFIG_SOFTLOCKUP_DETECTOR; do
+            grep -q "^${k}=y$" /tmp/ginkgo_ikconfig.txt || { echo "::error::missing ${k}=y in embedded IKCONFIG"; exit 1; }
+          done
+          grep -q '^CONFIG_HZ=300$' /tmp/ginkgo_ikconfig.txt || { echo "::error::embedded CONFIG_HZ is not 300"; exit 1; }
+          echo "[+] kernel config + embedded IKCONFIG verified"
+
       - name: Pack Process
         uses: ./.github/workflows/pack-process
 

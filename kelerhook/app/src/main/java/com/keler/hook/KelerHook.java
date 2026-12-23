@@ -453,20 +453,12 @@ public class KelerHook implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log("KelerHook clock.elapsedRealtimeNanos: " + t);
         }
-        // r40: uptimeMillis ikut offset yang sama dengan elapsedRealtime supaya
-        // elapsedRealtime - uptimeMillis = sleep time wajar (bukan 9 hari) dan
-        // cocok dengan /proc/uptime yang sudah di-spoof. Blibli (Forter) sudah
-        // di-uninstall, jadi batasan r32 tidak berlaku lagi.
-        try {
-            XposedBridge.hookAllMethods(SystemClock.class, "uptimeMillis", new XC_MethodHook() {
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    long off = offsetMs();
-                    if (off > 0L) p.setResult(((Long) p.getResult()) + off);
-                }
-            });
-        } catch (Throwable t) {
-            XposedBridge.log("KelerHook clock.uptimeMillis: " + t);
-        }
+        // r41: uptimeMillis SENGAJA tidak di-hook. Handler/Choreographer memakai
+        // uptimeMillis untuk menjadwalkan Message, sedangkan MessageQueue.next()
+        // membandingkan dgn jam kernel asli; offset +9 hari membuat semua pesan
+        // UI jatuh tempo 9 hari lagi (Tokopedia macet di splash). Cukup
+        // elapsedRealtime/elapsedRealtimeNanos yang di-offset agar cocok dgn
+        // /proc/uptime hasil spoof kernel.
     }
 
     private static boolean isNativeTarget(String pkg) {

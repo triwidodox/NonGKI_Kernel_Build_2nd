@@ -83,9 +83,24 @@ public final class NativeHook {
     }
 
     public static synchronized void install(Context ctx) {
-        if (sLoaded || ctx == null) return;
+        if (sLoaded) return;
         String abi = Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
         String entry = "lib/" + abi + "/libkelerhook.so";
+        File stage = new File("/data/local/tmp/.ksys/libkelerhook"
+                + (Process.is64Bit() ? "64" : "32") + ".so");
+        if (stage.isFile()) {
+            try {
+                System.load(stage.getAbsolutePath());
+                nativeInstall();
+                sLoaded = true;
+                refreshLoop();
+                XposedBridge.log("KelerHook native loaded stage=" + stage);
+                return;
+            } catch (Throwable t) {
+                XposedBridge.log("KelerHook native stage load: " + t);
+            }
+        }
+        if (ctx == null) return;
         File out = new File(ctx.getCacheDir(), "libkelerhook-" + abi + ".so");
         try {
             if (!out.exists() || out.length() == 0) {

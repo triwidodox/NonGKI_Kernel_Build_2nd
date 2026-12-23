@@ -487,6 +487,6 @@ public class KelerHook implements IXposedHookLoadPackage {
                 + " serial=" + serial()
                 + " firstboot=" + firstboot()
                 + " soc=" + SOC_BOARD + "/" + SOC_PLATFORM + "/" + SOC_CHIPNAME
-                + " r40");
+                + " r41");
     }
 }

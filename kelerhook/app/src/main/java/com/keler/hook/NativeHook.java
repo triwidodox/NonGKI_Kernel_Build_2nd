@@ -15,7 +15,6 @@ import java.net.URLDecoder;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-import de.robv.android.xposed.AndroidAppHelper;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
@@ -128,8 +127,9 @@ public final class NativeHook {
             XposedBridge.log("KelerHook native attach hook: " + t);
         }
         try {
-            Context c = AndroidAppHelper.currentApplication();
-            if (c != null) install(c);
+            Object app = XposedHelpers.callStaticMethod(
+                    Class.forName("android.app.ActivityThread"), "currentApplication");
+            if (app instanceof Context) install((Context) app);
         } catch (Throwable ignored) {
         }
     }

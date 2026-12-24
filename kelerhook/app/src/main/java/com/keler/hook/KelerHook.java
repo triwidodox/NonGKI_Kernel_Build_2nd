@@ -29,10 +29,13 @@ public class KelerHook implements IXposedHookLoadPackage {
     private static final String PROP_OFFSET = "persist.keler.uptime_offset";
     private static final String PROP_SERIAL = "persist.keler.serial";
     private static final String PROP_FIRSTBOOT = "persist.keler.firstboot";
-    private static final String SOC_BOARD = "msmnile";
-    private static final String SOC_PLATFORM = "msmnile";
-    private static final String SOC_CHIPNAME = "SM8150";
-    private static final String SOC_MODEL = "SM8150";
+    // r43: realme 2 Pro (RMX1801) - Snapdragon 660 / Adreno 512.
+    // Previously msmnile/SM8150 for Galaxy S10 Lite, which mismatched the real
+    // sdm660 hardware still visible in /proc/cpuinfo, kgsl and baseband props.
+    private static final String SOC_BOARD = "sdm660";
+    private static final String SOC_PLATFORM = "sdm660";
+    private static final String SOC_CHIPNAME = "SDM660";
+    private static final String SOC_MODEL = "SDM660";
     private static final String SOC_MANUFACTURER = "Qualcomm";
     private static final long TTL_NS = 5_000_000_000L;
 
@@ -45,17 +48,13 @@ public class KelerHook implements IXposedHookLoadPackage {
             "/data/local/tmp/.ksys", "/data/local/tmp/keler_wd"
     };
 
-    // r40: Galaxy S10 Lite / Snapdragon 855 feature surface vs whyred.
-    private static final String[] FEATURES_ADD = {
-            "android.hardware.nfc",
-            "android.hardware.nfc.hce",
-            "android.hardware.nfc.hcef",
-            "android.hardware.strongbox_keystore"
-    };
+    // r43: realme 2 Pro (RMX1801) feature surface: no NFC, no StrongBox,
+    // no IR blaster, 3 camera sensors (16MP + 2MP rear, 16MP front).
+    private static final String[] FEATURES_ADD = {};
     private static final String[] FEATURES_REMOVE = {
             "android.hardware.consumerir"
     };
-    private static final int FAKE_CAMERA_COUNT = 5;
+    private static final int FAKE_CAMERA_COUNT = 3;
 
     private static Method sGetMethod;
     private static long sOffsetMs = -1L;
@@ -487,6 +486,6 @@ public class KelerHook implements IXposedHookLoadPackage {
                 + " serial=" + serial()
                 + " firstboot=" + firstboot()
                 + " soc=" + SOC_BOARD + "/" + SOC_PLATFORM + "/" + SOC_CHIPNAME
-                + " r41");
+                + " r43");
     }
 }

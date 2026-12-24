@@ -28,9 +28,10 @@ static const char *override_value(const char *name) {
     // membuat 32-bit Adreno-GLES jatuh ke gralloc.default -> "Failed to open the
     // Gralloc device, error: -22" -> eglInitialize EGL_BAD_ALLOC -> RenderThread
     // SIGABRT EGL_NOT_INITIALIZED. Build.BOARD tetap di-spoof di sisi Java.
-    if (!strcmp(name, "ro.chipname")) return "SM8150";
-    if (!strcmp(name, "ro.hardware.chipname")) return "SM8150";
-    if (!strcmp(name, "ro.soc.model")) return "SM8150";
+    // r43: realme 2 Pro (RMX1801) - SDM660 (matches realme stock ro.soc.model)
+    if (!strcmp(name, "ro.chipname")) return "SDM660";
+    if (!strcmp(name, "ro.hardware.chipname")) return "SDM660";
+    if (!strcmp(name, "ro.soc.model")) return "SDM660";
     if (!strcmp(name, "ro.soc.manufacturer")) return "Qualcomm";
     return nullptr;
 }
